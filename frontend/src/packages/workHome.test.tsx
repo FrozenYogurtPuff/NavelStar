@@ -588,6 +588,30 @@ describe("书架上「未设置备份文件夹」那一句", () => {
     for (const line of lines) expect(line).toMatch(/^上次备份：/);
   });
 
+  it("最近一次没备成：书下面那一行照实说原因，超宽截断、悬停看全（BACKUP2 第 5 条）；不弹框、照样能打开", async () => {
+    const { calls } = stubBackend({
+      current: null,
+      details: details({ state: "done", at: done, failure: "备份文件夹所在的磁盘空间不足。", failedAt: done }),
+      backupRoot: { backupRoot: "/Volumes/备份盘/NavelStar", effective: "/Volumes/备份盘/NavelStar", exists: true },
+    });
+    openApp();
+
+    await shelfReady();
+    await backupRootRead(calls);
+    const lines = Array.from(document.querySelectorAll<HTMLElement>("[data-book-backup]"));
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line.textContent).toMatch(/^上次备份：/u);
+    // 另起一行（书下面那一栏只有封面宽，接在同一行后面会整个被截掉）。
+    const failures = Array.from(document.querySelectorAll<HTMLElement>("[data-book-backup-failure]"));
+    expect(failures).toHaveLength(2);
+    for (const line of failures) {
+      expect(line.textContent).toBe("之后备份失败：备份文件夹所在的磁盘空间不足");
+      expect(line.title).toBe(line.textContent);
+      expect(line.className).toContain("truncate");
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("设了但找不到：不说这一句；每本书下面照旧「备份文件夹找不到」", async () => {
     const { calls } = stubBackend({
       current: null,

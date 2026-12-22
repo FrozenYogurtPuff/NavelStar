@@ -376,7 +376,7 @@ describe("失败在 fetch 这一层就被认出来", () => {
 });
 
 describe("模型配没配 —— 零副作用探测", () => {
-  it("空请求体，只在明确的 503 上判「没配」", async () => {
+  it("只读的 GET /agent/model-status，只在明确的 503 上判「没配」", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(503, {
         error: "model_not_configured",
@@ -387,18 +387,18 @@ describe("模型配没配 —— 零副作用探测", () => {
     // 「还没配模型」这一句由前端说，不转发后端那句已经过时的 detail
     // （它指的是设置面板落地之前的那两个环境变量）——见 `errors.ts`。
     expect(probe).toEqual({ kind: "not_configured", message: MODEL_NOT_CONFIGURED_SENTENCE });
-    // 探测不能带 body：带了就会真的跑一轮、真的落一条 round 进作品包。
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    // 探测走只读的 GET（BACKUP2 第 2 条）：~~空的 POST /agent/chat~~ 那条标着打点，打开书就多一份「当天第一次改动前」。
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/agent/model-status");
+    expect(init.method ?? "GET").toBe("GET");
     expect(init.body).toBeUndefined();
-    expect(init.method).toBe("POST");
   });
 
-  it("配了模型时空请求体会得到 400，那算「配了」", async () => {
-    const probe = await probeModel(
-      (async () =>
-        jsonResponse(400, { detail: "request body must be non-empty JSON" })) as typeof fetch,
-    );
-    expect(probe).toEqual({ kind: "configured" });
+  it("配了模型回 200，那算「配了」；老后端没有这条路回 404，也当配了", async () => {
+    for (const answer of [jsonResponse(200, { configured: true }), jsonResponse(404, { detail: "Not Found" })]) {
+      const probe = await probeModel((async () => answer) as typeof fetch);
+      expect(probe).toEqual({ kind: "configured" });
+    }
   });
 
   it("配了、但这本书那个本机没启用 → unavailable，不是 not_configured", async () => {

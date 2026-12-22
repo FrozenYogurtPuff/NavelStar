@@ -304,4 +304,5 @@ def test_an_old_collab_without_the_column_opens_and_keeps_prose(tmp_path: Path) 
     assert handoff_store.get_handoff(str(package), "work~old", "h-old")["unrecordedProse"] == "写好的正文"
     with sqlite3.connect(package / "collab.sqlite3") as conn:
         columns = [row[1] for row in conn.execute("PRAGMA table_info(handoff)")]
-    assert columns[-1] == "unrecorded_prose"
+    # 旧表最后一列是 approved_by：这一列是打开时接在它后面补上的（之后的单子还会往后加列，如 AITRUST 的 prose_cut，所以不钉「最后一列」）。
+    assert columns[columns.index("approved_by") + 1] == "unrecorded_prose"

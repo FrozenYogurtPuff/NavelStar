@@ -46,6 +46,13 @@ from typing import Any
 # 前缀断的地方和改前一样（第 N 轮作者那句话）、两档缓存价折成钱都最省、Claude 那两条路的显式断点缓存照旧读得到；代价是上一轮读过的原文要
 # 照指针重读。~~先写 1~~（第 3 步交活时照单子写的）。
 KEEP_RECENT_ROUNDS = 0
+# 读过的技能（`read_skill`，AITRUST 第 1 条，作者 12-22「全部修改。」）单独对待：~~和读章一样下一轮就只剩一行指针~~——系统提示却说「读过的技能不用
+# 重读」，AI 照着做就是凭一行指针「照技能做」。现在同一个技能（名字 + path）只留最近一次读的那份全文，更早的换指针；全部留着的技能正文加起来不超过
+# `SKILL_KEEP_CHARS` 字，超了从最早读的那份起换成指针。压缩掉的轮次照旧没有（不在重发的轮次里）。读章、读卡那些照旧是 `KEEP_RECENT_ROUNDS`。
+# 上限 2 万字：一个技能 3–7 千字（内置那 22 个），单份读回来最多 2 万字（`skills.READ_LIMIT`），一轮最多点名 3 个（`FORCED_SKILLS_LIMIT`）；
+# 量出来的数见 AITRUST 报告第 1 节。
+SKILL_TOOL = "read_skill"
+SKILL_KEEP_CHARS = 20_000
 # 回包照发给模型的那样序列化之后超过这么多字才换（单子：先写 800 字）。短的回包（提议的结果、报错、列表）原样留着。
 POINTER_MIN_CHARS = 800
 # 指针里给模型看的那一句。系统提示里另有一句同样意思的话（`agent._get_agent` 那一段，「前几轮读过的长内容」那一句）。
@@ -207,10 +214,51 @@ def _read_tools() -> frozenset[str]:
     return READ_BUDGET_TOOLS
 
 
-def pointerize_round(messages: Sequence[Any], age: int, *, keep_recent: int | None = None) -> list[Any]:
+def skill_reads_to_keep(rounds: Sequence[Sequence[Any]]) -> frozenset[str]:
+    """重发的这几轮里，哪几次 `read_skill` 的回包留全文（`tool_call_id`）：从最近一轮往前看，同一个技能（名字 + path）只留最近一次读成的那份，
+    留着的加起来不超过 `SKILL_KEEP_CHARS`（照发给模型的那样数字）：放不下的那一份换指针，再往前看，更早的里头还放得下的（短的）照留（CONTROL 12-23 返修第 2 条：~~放不下的连同更早的都换指针~~ 是说明写错了，做法一直是这样）。只看这几轮自己的内容：同一份历史每次一样。"""
+    from pydantic_ai.messages import ModelRequest, ToolCallPart, ToolReturnPart
+
+    keep: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    used = 0
+    for messages in reversed(rounds):
+        args_of: dict[str, dict[str, Any]] = {}
+        for message in messages:
+            for part in getattr(message, "parts", []):
+                if isinstance(part, ToolCallPart) and part.tool_name == SKILL_TOOL:
+                    try:
+                        args_of[part.tool_call_id] = part.args_as_dict()
+                    except (TypeError, ValueError):
+                        continue
+        returns = [part for message in messages if isinstance(message, ModelRequest) for part in message.parts
+                   if isinstance(part, ToolReturnPart) and part.tool_name == SKILL_TOOL]
+        for part in reversed(returns):
+            content = part.content
+            if getattr(part, "outcome", "success") != "success" or not isinstance(content, Mapping) or content.get("found") is not True:
+                continue
+            args = args_of.get(part.tool_call_id, {})
+            key = (str(content.get("name") or args.get("skill") or ""), str(args.get("path") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                size = len(part.model_response_str())
+            except (TypeError, ValueError):
+                continue
+            if used + size > SKILL_KEEP_CHARS:
+                continue
+            used += size
+            keep.append(part.tool_call_id)
+    return frozenset(keep)
+
+
+def pointerize_round(messages: Sequence[Any], age: int, *, keep_recent: int | None = None,
+                     keep_ids: frozenset[str] = frozenset()) -> list[Any]:
     """一轮（已经过完 `_clean_tool_history`）重发前换成指针。`age`：这一轮离现在第几轮，0 是历史里最近那一轮。
 
-    `keep_recent` 不给就是 `KEEP_RECENT_ROUNDS`（用到时才读，量 0 / 1 / 2 时改那个常量）。"""
+    `keep_recent` 不给就是 `KEEP_RECENT_ROUNDS`（用到时才读，量 0 / 1 / 2 时改那个常量）。`keep_ids`：留全文的那几次读（技能，
+    `skill_reads_to_keep`）。"""
     from pydantic_ai.messages import ModelRequest, ToolCallPart, ToolReturnPart
 
     keep = KEEP_RECENT_ROUNDS if keep_recent is None else keep_recent
@@ -230,7 +278,8 @@ def pointerize_round(messages: Sequence[Any], age: int, *, keep_recent: int | No
         if not isinstance(message, ModelRequest):
             replayed.append(message)
             continue
-        parts = [_pointer_part(part, tools, args_of) if isinstance(part, ToolReturnPart) else part for part in message.parts]
+        parts = [_pointer_part(part, tools, args_of) if isinstance(part, ToolReturnPart) and part.tool_call_id not in keep_ids else part
+                 for part in message.parts]
         changed = any(new is not old for new, old in zip(parts, message.parts, strict=True))
         replayed.append(replace(message, parts=parts) if changed else message)
     return replayed
@@ -300,10 +349,10 @@ class ReplayLedger:
 
 
 def replay_round(messages: Sequence[Any], age: int, ledger: ReplayLedger | None = None, *,
-                 keep_recent: int | None = None) -> list[Any]:
+                 keep_recent: int | None = None, keep_ids: frozenset[str] = frozenset()) -> list[Any]:
     """一轮（已经过完 `_clean_tool_history`）重发前的那一份：读工具的长回包换成指针（`pointerize_round`），再瘦身（`ledger` 给了才做，最近
     `SLIM_KEEP_RECENT_ROUNDS` 轮不做）。`collab.load_history` 只调这一个。"""
-    pointed = pointerize_round(messages, age, keep_recent=keep_recent)
+    pointed = pointerize_round(messages, age, keep_recent=keep_recent, keep_ids=keep_ids)
     if ledger is None or age < SLIM_KEEP_RECENT_ROUNDS:
         return pointed
     return _slim_round(pointed, ledger)

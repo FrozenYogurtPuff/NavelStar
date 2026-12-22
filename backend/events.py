@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import weakref
 from collections import deque
@@ -78,12 +79,36 @@ def _hook_server_exit() -> bool:
     async def on_tick(self: Any, counter: int) -> bool:
         should_exit: bool = await original(self, counter)
         if should_exit:
-            _EXITING.add(asyncio.get_running_loop())
+            loop = asyncio.get_running_loop()
+            first = loop not in _EXITING
+            _EXITING.add(loop)
+            if first:
+                _run_exit_callbacks(loop)
         return should_exit
 
     on_tick._navelstar_events_hook = True  # type: ignore[attr-defined]
     Server.on_tick = on_tick  # type: ignore[method-assign]
     return True
+
+
+_EXIT_CALLBACKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, list[Callable[[], None]]] = weakref.WeakKeyDictionary()
+"""uvicorn 一说要退出就要做的事（`on_server_exit` 登记），按事件循环记，同 `_EXITING`。"""
+
+
+def on_server_exit(callback: Callable[[], None]) -> None:
+    """登记一件「服务这个事件循环的 uvicorn 一说要退出就做」的事（自动备份关程序前补一份，BACKUP2）：在 lifespan 里调，循环就是那个 uvicorn 的。
+    退出的三条路（信号、便携版启动器立 `should_exit`、`limit_max_requests`）都经过 `on_tick`，见 `_hook_server_exit`。每个循环只做一次；
+    回调要快（在事件循环上跑），慢的活自己起线程。不是 uvicorn 起的（`TestClient`）永远不会调到，调用方在 lifespan 收尾时自己兜底。"""
+    loop = asyncio.get_running_loop()
+    _EXIT_CALLBACKS.setdefault(loop, []).append(callback)
+
+
+def _run_exit_callbacks(loop: asyncio.AbstractEventLoop) -> None:
+    for callback in _EXIT_CALLBACKS.pop(loop, []):
+        try:
+            callback()
+        except Exception:  # 一件做不成不挡别的、不挡退出
+            logging.getLogger(__name__).exception("server exit callback failed")
 
 
 HOOKED = _hook_server_exit()

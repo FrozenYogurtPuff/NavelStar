@@ -80,6 +80,37 @@ test("a · 卡摊着：刷新后点侧栏第一张待处理的卡卡头 ↗（~~
   await deckWithin500ms(page, "1/3");
 });
 
+/*
+  从目录回到这条对话，卡马上就在（上次读的清单还留着），会话那份目录却刚清空，要等重读回来才报上来。这一段里点第一张卡的 ↗：会话还不知道它
+  排第几，先摆在队尾；重读回来以后它得挪回第 1 处。~~留在队尾，胶囊写 3/3、列表里排最后~~（上面 a 在门槛里偶发红过两次就是这个，12-23 查清）。
+  这里把重读那一趟扣住，次次都走到。
+*/
+test("a2 · 从目录回到这条对话、清单还在重读就点第一张卡的 ↗：读回来以后停在 1/3，列表第一行亮着", async ({ page, world }) => {
+  await proposeTextRounds(world, { threadId: "e2e-first-a2", chapterId: "c3", rounds: [[A], [B], [C]] });
+  const sidebar = await freshConversation(page, async (s) => {
+    await expect(previewJumps(s, HEAD)).toHaveCount(3, { timeout: 30_000 });
+  });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding = 0;
+  await page.route(/\/change-sets\?threadId=e2e-first-a2/, async (route) => {
+    holding += 1;
+    await held;
+    await route.continue();
+  });
+  await enterFromDirectory(page, sidebar, sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
+  await expect.poll(() => holding, { message: "回到这条对话没有重读清单" }).toBeGreaterThan(0);
+  await previewJumps(sidebar, HEAD).first().click();
+  const count = page.locator("[data-live-count]");
+  // 清单扣着，会话手上只有作者点的这一条：前提立住了（一上来就是 1/3 = 目录没清空，不是这一种时机）。
+  await expect(count).toHaveText("1/1");
+  release();
+  await expect(count).toHaveText("1/3");
+  await expect(page.locator('[data-live-queue-index="0"]')).toHaveAttribute("aria-current", "step");
+});
+
 test("b · 卡摊着：刷新后点胶囊条上的「进入审阅提议」", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {

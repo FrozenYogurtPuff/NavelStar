@@ -152,9 +152,55 @@ def test_an_unknown_failure_keeps_its_raw_text_and_has_no_code(seeded: Path, mon
     pytest.param(ModelHTTPError(400, MODEL, {"error": {"message": "Unsupported parameter: 'top_k'"}}), None, id="400-bad-parameter"),
     pytest.param(UnexpectedModelBehavior("Tool 'read_chapter' exceeded max retries count of 3"), None, id="tool-retries"),
     pytest.param(RuntimeError("我们自己的代码抛了"), None, id="our-own-bug"),
+    # —— AITRUST 第 5 条：余额不足 / 额度用完 / 欠费（出处见 worker-out/aitrust/provider-errors.md）——
+    pytest.param(ModelHTTPError(402, MODEL, {"message": "Insufficient Balance", "type": "unknown_error", "code": "invalid_request_error"}),
+                 "provider_billing", id="deepseek-402-insufficient-balance"),
+    pytest.param(ModelHTTPError(429, MODEL, {"message": "You exceeded your current quota, please check your plan and billing details.",
+                                             "type": "insufficient_quota", "code": "insufficient_quota"}), "provider_billing", id="openai-429-insufficient-quota"),
+    pytest.param(ModelHTTPError(429, MODEL, {"message": "The balance for this request is depleted.", "type": "insufficient_quota",
+                                             "code": "credit_balance_exhausted"}), "provider_billing", id="openai-429-credit-balance-exhausted"),
+    pytest.param(ModelHTTPError(400, MODEL, {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API."}),
+                 "provider_billing", id="anthropic-400-credit-balance"),
+    pytest.param(ModelHTTPError(402, MODEL, {"type": "billing_error", "message": "There's an issue with your billing or payment information."}),
+                 "provider_billing", id="anthropic-402-billing-error"),
+    pytest.param(ModelHTTPError(429, MODEL, {"type": "rate_limit_error", "message": "You have reached your API usage limits: ...",
+                                             "details": {"error_code": "enforced_spend_limit_reached"}}), "provider_billing", id="anthropic-429-spend-limit"),
+    pytest.param(ModelHTTPError(402, MODEL, {"error": {"code": 402, "message": "Your Prepay credit balance is depleted.", "status": "payment_required"}}),
+                 "provider_billing", id="gemini-402-prepay"),
+    pytest.param(ModelHTTPError(400, MODEL, {"code": "Arrearage", "message": "Access denied, please make sure your account is in good standing."}),
+                 "provider_billing", id="qwen-arrearage"),
+    # —— 真的只是太频繁：通义的 `Throttling.AllocationQuota/insufficient_quota` 是每分钟 token 数限流，不是欠费 ——
+    pytest.param(ModelHTTPError(429, MODEL, {"error": {"message": "Rate limit reached for requests", "code": "rate_limit_exceeded"}}),
+                 "provider_rate_limit", id="openai-429-rate"),
+    pytest.param(ModelHTTPError(429, MODEL, {"code": "Throttling.AllocationQuota", "message": "Allocated quota exceeded, please increase your quota limit.",
+                                             "type": "insufficient_quota"}), "provider_rate_limit", id="qwen-429-tpm-throttling"),
+    pytest.param(ModelHTTPError(429, MODEL, {"message": "Rate Limit Reached"}), "provider_rate_limit", id="deepseek-429"),
+    # —— 内容被拦 ——
+    pytest.param(ModelHTTPError(400, MODEL, {"message": "Content Exists Risk", "type": "invalid_request_error", "code": "invalid_request_error"}),
+                 "provider_content_blocked", id="deepseek-400-content-risk"),
+    pytest.param(ModelHTTPError(400, MODEL, {"code": "DataInspectionFailed", "message": "Input or output data may contain inappropriate content."}),
+                 "provider_content_blocked", id="qwen-data-inspection"),
+    # —— 模型名错、却回 400 的 ——
+    pytest.param(ModelHTTPError(400, MODEL, {"message": "Model Not Exist", "type": "invalid_request_error", "code": "invalid_request_error"}),
+                 "provider_not_found", id="deepseek-400-model-not-exist"),
+    pytest.param(ModelHTTPError(400, MODEL, {"code": "InvalidParameter", "message": "Model not exist."}), "provider_not_found", id="qwen-400-model-not-exist"),
+    pytest.param(ModelHTTPError(400, MODEL, {"error": {"message": "The model `gpt-9` does not exist or you do not have access to it."}}),
+                 "provider_not_found", id="relay-400-model-does-not-exist"),
 ])
 def test_how_each_providers_wording_is_classified(error: BaseException, code: str | None) -> None:
     assert run_error_code(error) == code
+
+
+def test_a_stream_cut_by_moderation_with_nothing_written_and_the_step_limit_are_their_own_kinds() -> None:
+    """判据：流里 content_filter 一个字都没有（pydantic-ai 抛 `ContentFilterError`）→ 内容被拦；一轮请求数到顶（`UsageLimitExceeded`
+    request_limit）→ 步数到顶那一句，写的是 100 步。"""
+    from pydantic_ai.exceptions import ContentFilterError, UsageLimitExceeded
+
+    from backend.run_errors import STEP_LIMIT, STEP_LIMIT_REQUESTS
+
+    assert run_error_code(ContentFilterError("Content filter triggered. Finish reason: 'content_filter'", body="[]")) == "provider_content_blocked"
+    assert run_error_code(UsageLimitExceeded("The next request would exceed the request_limit of 100")) == STEP_LIMIT
+    assert STEP_LIMIT_REQUESTS == 100 and "100 步" in RUN_ERROR_SENTENCES[STEP_LIMIT]
 
 
 # ---------------------------------------------------------------------------
@@ -251,3 +297,49 @@ def test_proposals_are_not_reads_and_get_no_reminder(big_book: Path, monkeypatch
     returns = _read_round(big_book, monkeypatch, reads)
     assert agent_module.READ_BUDGET_KEY in returns[2]
     assert "error" not in returns[3] and agent_module.READ_BUDGET_KEY not in returns[3]
+
+
+def test_hitting_the_step_limit_says_so_keeps_what_was_done_and_carry_on_continues(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据（AITRUST 第 5 条）：一轮的步数显式是 100（~~库默认 50~~）；到顶说「本轮已达到 100 步上限……发送「继续」可以接着做。」；这一轮已经提出的提议
+    留在提议列表里、读过的东西留在历史里；作者发「继续」，下一轮真能接着做（历史里有上一轮的读和提议）。变异点：不设 usage_limits；到顶不存这一轮。"""
+    from backend.change_set import list_thread_items
+    from backend.collab import load_history
+    from backend.run_errors import STEP_LIMIT, STEP_LIMIT_REQUESTS
+
+    asked = {"n": 0}
+    seen_second: list[str] = []
+
+    async def stream(messages: list[Any], _info: AgentInfo) -> Any:
+        from pydantic_ai.messages import UserPromptPart
+
+        asked["n"] += 1
+        said = json.dumps([getattr(part, "content", None) for message in messages for part in getattr(message, "parts", [])],
+                          ensure_ascii=False, default=str)
+        prompts = [part.content for message in messages for part in getattr(message, "parts", [])
+                   if isinstance(part, UserPromptPart) and isinstance(part.content, str)]
+        if prompts and prompts[-1].rstrip().endswith("继续") and "第一步提的" in said:
+            seen_second.append(said)
+            yield "接着做完了。"
+            return
+        if asked["n"] == 1:
+            args = {"action": "remove", "id": "t0", "rationale": "第一步提的：用不上了"}
+            yield {0: DeltaToolCall(name="propose_time_point", json_args=json.dumps(args, ensure_ascii=False), tool_call_id="c-propose")}
+            return
+        yield {0: DeltaToolCall(name="read_chapter", json_args=json.dumps({"chapter_id": "c3"}), tool_call_id=f"c-read-{asked['n']}")}
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda *a: FunctionModel(stream_function=stream))
+    status, streamed = run_agui_dispatch(seeded, THREAD, "run-1", "把设定卡都核一遍", "", {"kind": "chapter", "id": "c3"})
+    assert status == 200
+    events = _events(streamed)
+    assert events[-1]["type"] == "RUN_ERROR" and events[-1]["code"] == STEP_LIMIT
+    assert events[-1]["message"] == RUN_ERROR_SENTENCES[STEP_LIMIT]
+    assert asked["n"] == STEP_LIMIT_REQUESTS == 100
+    [item] = list_thread_items(seeded, THREAD)
+    assert item["status"] == "pending"
+    history = json.dumps([getattr(part, "content", None) for message in load_history(seeded, THREAD) for part in getattr(message, "parts", [])],
+                         ensure_ascii=False, default=str)
+    assert "第一步提的" in history
+
+    status, streamed = run_agui_dispatch(seeded, THREAD, "run-2", "继续", "", {"kind": "chapter", "id": "c3"})
+    assert status == 200 and "RUN_ERROR" not in streamed
+    assert seen_second and "接着做完了。" in streamed

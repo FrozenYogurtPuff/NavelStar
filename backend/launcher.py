@@ -261,7 +261,7 @@ def remember_port(home: Path, port: int) -> None:
     temporary = path.with_name(f".{PORT_FILE}.{os.getpid()}.tmp")
     try:
         temporary.write_text(f"{port}\n", encoding="ascii")
-        os.replace(temporary, path)
+        updater.replace_file(temporary, path)
     except OSError as exc:
         LOG.warning("could not remember port %s: %s", port, exc)
         temporary.unlink(missing_ok=True)

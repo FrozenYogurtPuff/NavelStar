@@ -118,7 +118,8 @@ def _shape(rounds: list[list[Any]]) -> list[list[tuple[str, list[tuple[str, str 
 def _unslimmed(package: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[Any]]:
     """同一份历史不瘦身（只有指针）的样子：比 part 数、tool_call_id 用。"""
     with monkeypatch.context() as patch:
-        patch.setattr(collab_module, "replay_round", lambda messages, age, ledger=None: history_pointers.replay_round(messages, age, None))
+        patch.setattr(collab_module, "replay_round", lambda messages, age, ledger=None, keep_ids=frozenset():
+                      history_pointers.replay_round(messages, age, None, keep_ids=keep_ids))
         return collab_module.load_history_rounds(package, T)
 
 

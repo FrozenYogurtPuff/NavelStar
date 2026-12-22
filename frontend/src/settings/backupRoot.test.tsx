@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { BackupRootPanel } from "./BackupRootPanel";
 import {
@@ -62,6 +63,54 @@ const nowButton = () => screen.getByRole("button", { name: BACKUP_NOW_LABEL });
 const runs = (calls: Call[]) => calls.filter((call) => call.method === "POST" && call.url.endsWith("/backups/run"));
 
 describe("备份文件夹这一格", () => {
+  it("首读晚到不冲掉作者已经打的字（BACKUP2 收尾）：两次首读里后一次压住 → 打字 → 放行 → 字还在；「立即备份」按存下来的那一份判断，存了才能点", async () => {
+    /*
+      开发版是 StrictMode：挂上时读两次（这里同样包一层，先核真的读了两次）。第一次回来画出输入框，作者开始打字；第二次晚到。
+      变异点：~~读回来一律 setTyped~~（晚到那一次把打好的字冲成存着的空串，「保存」存进去的是空的——e2e 满负载时红过）。
+    */
+    const calls: Call[] = [];
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(request instanceof Request ? request.url : request);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ method, url, body: init?.body === undefined ? null : String(init.body) });
+        if (url.endsWith("/settings/backup-root") && method === "GET") {
+          gets += 1;
+          if (gets === 2) await held;
+          return json(200, UNSET);
+        }
+        if (url.endsWith("/settings/backup-root") && method === "PUT") {
+          return json(200, { backupRoot: "/Volumes/新盘/书", effective: "/Volumes/新盘/书", exists: true });
+        }
+        throw new Error(`没有预料到的请求：${method} ${url}`);
+      }),
+    );
+    render(
+      <StrictMode>
+        <BackupRootPanel />
+      </StrictMode>,
+    );
+    await screen.findByLabelText(BACKUP_ROOT_LABEL);
+    expect(gets).toBe(2);
+    fireEvent.change(input(), { target: { value: "/Volumes/新盘/书" } });
+    await act(async () => {
+      release();
+      await held;
+    });
+    await waitFor(() => expect(calls.filter((call) => call.method === "GET")).toHaveLength(2));
+    expect(input()).toHaveValue("/Volumes/新盘/书");
+    // 还没存：「立即备份」照存下来的（没设）判断，灰着。
+    expect(nowButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(nowButton()).toBeEnabled());
+    expect(input()).toHaveValue("/Volumes/新盘/书");
+    expect(calls.filter((call) => call.method === "PUT").map((call) => call.body)).toEqual([JSON.stringify({ backupRoot: "/Volumes/新盘/书" })]);
+  });
+
   it("没设：输入框空着，「立即备份」灰着、旁边说为什么，点了也不发", async () => {
     const calls = stub({ get: [{ payload: UNSET }] });
     render(<BackupRootPanel />);

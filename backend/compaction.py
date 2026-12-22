@@ -135,13 +135,53 @@ def _visible(conn: Any, thread_id: str) -> list[Any]:
 def _record(package: str | Path, thread_id: str, outcome: str, reason: str, detail: str | None) -> dict[str, Any]:
     at = _now()
     with closed_after(_connect(package)) as conn:
+        # 成了一次（不论哪一路）：自动压缩连着失败的次数清零（AITRUST 第 4 条）。别的结局不动那两格，由 `note_auto_failure` 记。
+        reset = ", auto_failures=0, auto_failed_tokens=NULL" if outcome == "replaced" else ""
         conn.execute(
             "INSERT INTO thread_compaction(thread_id,outcome,reason,detail,at) VALUES(?,?,?,?,?) "
-            "ON CONFLICT(thread_id) DO UPDATE SET outcome=excluded.outcome, reason=excluded.reason, detail=excluded.detail, at=excluded.at",
+            "ON CONFLICT(thread_id) DO UPDATE SET outcome=excluded.outcome, reason=excluded.reason, detail=excluded.detail, at=excluded.at"
+            + reset,
             (thread_id, outcome, reason, detail, at),
         )
         conn.commit()
     return {"outcome": outcome, "reason": reason, "detail": detail, "at": at}
+
+
+# 自动压缩失败以后（AITRUST 第 4 条，作者 12-22「全部修改。」）：~~过了自动线、压缩失败，下一轮收尾又起一次~~——实测 7 轮发了 6 次，每次都花钱。
+# 现在：同一段内容失败过就不再自动压；能压的那几轮又长了一截（`AUTO_RETRY_GROWTH` 条控制线：新压进去的至少有压完要留下的那一截那么长，摘要才有新东西
+# 可写，同一段再压一次大概率同样失败）再试一次；连续 `AUTO_FAILURES_TO_STOP` 次失败就停，等作者手动点「压缩」。作者看得见的照旧是最近那一次的
+# 「压缩未完成：…」（`state` 的 `last`，后面不再自动压，它就一直在）。成功一次就清零（`_record`）。记在协作库里，重启程序不清零。作者手动压、对话
+# 太长那一路（too_long）不受限制，它们的失败也不算进来。
+AUTO_FAILED_OUTCOMES = frozenset({"failed", "not_shorter", "mismatch"})
+AUTO_FAILURES_TO_STOP = 2
+AUTO_RETRY_GROWTH = 1.0
+
+
+def _auto_failures(package: str | Path, thread_id: str) -> tuple[int, int | None]:
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT auto_failures, auto_failed_tokens FROM thread_compaction WHERE thread_id=?", (thread_id,)).fetchone()
+    if row is None:
+        return 0, None
+    return int(row[0] or 0), None if row[1] is None else int(row[1])
+
+
+def note_auto_failure(package: str | Path, thread_id: str, tokens: int) -> None:
+    """自动那一路压失败了（`AUTO_FAILED_OUTCOMES`）：连着失败的次数加一，记下这时能压的那几轮多长。"""
+    with closed_after(_connect(package)) as conn:
+        conn.execute("UPDATE thread_compaction SET auto_failures=auto_failures+1, auto_failed_tokens=? WHERE thread_id=?", (tokens, thread_id))
+        conn.commit()
+
+
+def auto_allowed(package: str | Path, thread_id: str, length: Mapping[str, Any]) -> bool:
+    """这一次还能不能自动压（`worth_auto` 之外的那一道）：没失败过照旧；失败过一次，能压的那几轮比那时多出 `AUTO_RETRY_GROWTH` 条控制线才再试；
+    连着失败 `AUTO_FAILURES_TO_STOP` 次就不再自动压。"""
+    failures, at_tokens = _auto_failures(package, thread_id)
+    if failures == 0:
+        return True
+    if failures >= AUTO_FAILURES_TO_STOP:
+        return False
+    grown = int(length["tokens"]) - int(at_tokens or 0)
+    return grown >= AUTO_RETRY_GROWTH * int(length["lines"]["control"])
 
 
 # —— 程序写的那一块 ——
@@ -434,9 +474,11 @@ def after_round(package: str | Path, thread_id: str, last_request: RequestSize |
             length = thread_length(package, thread_id)
         except Exception:  # noqa: BLE001 - 量不出来（对话刚删了之类）就不压
             return
-        if worth_auto(length):
+        if worth_auto(length) and auto_allowed(package, thread_id, length):
             # 拿到「正在压」以后再量一次（LENFIX）：量完到真压之间别处刚压完（手动、太长那一路）的，这一次不再压。
-            compact_now(package, thread_id, "auto", still_needed=lambda: worth_auto(thread_length(package, thread_id)))
+            done = compact_now(package, thread_id, "auto", still_needed=lambda: worth_auto(thread_length(package, thread_id)))
+            if done.get("outcome") in AUTO_FAILED_OUTCOMES:
+                note_auto_failure(package, thread_id, int(length["tokens"]))
 
     if not is_running(package, thread_id):
         threading.Thread(target=check, daemon=True, name=f"compact-check-{thread_id}").start()

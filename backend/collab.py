@@ -12,7 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
-from .history_pointers import SUMMARY_LEAD, ItemState, ReplayLedger, replay_round
+from .history_pointers import (
+    SUMMARY_LEAD,
+    ItemState,
+    ReplayLedger,
+    replay_round,
+    skill_reads_to_keep,
+)
 from .storage import closed_after
 
 
@@ -133,6 +139,12 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         _add_column(conn, "handoff", "approved_by", "TEXT")
         # 正文模型写好了、加入提议列表失败时那一份正文（单子 order-be-keep-unrecorded-prose）：同 `approved_by`，只加一列、不升版本号，旧的几张是空的。
         _add_column(conn, "handoff", "unrecorded_prose", "TEXT")
+        # 写回来的正文没写完（AITRUST 第 2 条，`writer.CUT_SENTENCES` 的键：length / content_filter）：全自动模式不采纳它那一条（`auto_step.adopt_on_backend`）。同上只加一列。
+        _add_column(conn, "handoff", "prose_cut", "TEXT")
+    # 自动压缩连着失败几次、最后一次失败时能压的那几轮多长（AITRUST 第 4 条，`compaction.auto_allowed`）：只加两列，旧的那几行是 0 次。
+    if "thread_compaction" in tables:
+        _add_column(conn, "thread_compaction", "auto_failures", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, "thread_compaction", "auto_failed_tokens", "INTEGER")
     # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
     if "round_persona" in tables:
         _add_column(conn, "round_persona", "failure_reason", "TEXT")
@@ -295,7 +307,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         -- `outcome` 是 replaced / nothing（没什么可压）/ not_shorter / mismatch / failed / interrupted；`detail` 是给作者看的那一句。只留最近一次。
         CREATE TABLE IF NOT EXISTS thread_compaction (
           thread_id TEXT PRIMARY KEY REFERENCES thread(id),
-          outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT, at TEXT NOT NULL
+          outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT, at TEXT NOT NULL,
+          auto_failures INTEGER NOT NULL DEFAULT 0, auto_failed_tokens INTEGER
         );
         -- 交接单（作者 10-26 再改，调研报告第十节：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。
         -- 这个过程可以由用户审阅并批准」）：对话模型用 `draft_handoff` 起草 / 改，作者在界面上看、改、放弃，点批准那一轮才交给正文模型写
@@ -313,7 +326,7 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           handoff_json TEXT NOT NULL, author_words_json TEXT NOT NULL,
           proposal_item_id TEXT, last_error TEXT,
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-          approved_by TEXT, unrecorded_prose TEXT
+          approved_by TEXT, unrecorded_prose TEXT, prose_cut TEXT
         );
         -- 三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）：整本书一个档，替掉 `global_lock` 那一格的意思（`read_ai_mode`）。
         -- 至多一行（id = 1）：`mode` 是 readonly（只读锁定）/ review（允许修改·复核）/ continuous（允许修改·连贯）；`edit_mode` 是上一次选的
@@ -1384,14 +1397,14 @@ def _history_rounds(package: str | Path, thread_id: str, *, with_summary: bool) 
     rounds: list[list[Any]] = []
     sent_ids: list[str] = []
     try:
-        for index, row in enumerate(rows):
-            if index < skip:
-                continue
-            round_messages = list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))
-            round_messages = _clean_tool_history(round_messages)
+        cleaned = [(index, row, _clean_tool_history(list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))))
+                   for index, row in enumerate(rows) if index >= skip]
+        # 读过的技能留哪几份全文（AITRUST 第 1 条，`history_pointers.skill_reads_to_keep`）：要看完发出去的每一轮才定得下来。
+        keep_skills = skill_reads_to_keep([messages for _, _, messages in cleaned])
+        for index, row, round_messages in cleaned:
             # 旧轮次的长读取结果换成指针（第 3 步）、处理完的提议 / 没成的几次 / 没选的方向瘦身（单 33 第一步）：都在 `history_pointers.py`，
             # 只改重发的这一份，存下的 `messages_json` 不动；`age` 0 是最近那一轮（压过的照样按全部显示中的轮次数）。
-            round_messages = replay_round(round_messages, age=len(rows) - 1 - index, ledger=ledger)
+            round_messages = replay_round(round_messages, age=len(rows) - 1 - index, ledger=ledger, keep_ids=keep_skills)
             lead: str | None = None
             if index == skip:
                 # 开场盘点只放回发出去的第一轮：它当时就只在第一轮作者那句话前面。压过的，摘要接在它后面、同一段（中转把挨着的两条 user 拼起来）。

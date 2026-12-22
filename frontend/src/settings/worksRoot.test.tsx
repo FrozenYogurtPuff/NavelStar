@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { organizerStatus } from "./organizerStatus.fixture";
 import {
@@ -69,6 +70,39 @@ const input = () => screen.getByLabelText(WORKS_ROOT_LABEL) as HTMLInputElement;
 const saveButton = () => screen.getByRole("button", { name: "保存" });
 
 describe("作品文件夹这一格", () => {
+  it("首读晚到不冲掉作者已经打的字（BACKUP2 收尾，同「备份文件夹」那一格）：两次首读里后一次压住 → 打字 → 放行 → 字还在", async () => {
+    // 开发版是 StrictMode：挂上时读两次。变异点：~~读回来一律 setTyped~~。
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    let gets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(request instanceof Request ? request.url : request);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/settings/works-root") && method === "GET") {
+          gets += 1;
+          if (gets === 2) await held;
+          return json(200, STORED);
+        }
+        throw new Error(`没有预料到的请求：${method} ${url}`);
+      }),
+    );
+    render(
+      <StrictMode>
+        <WorksRootPanel />
+      </StrictMode>,
+    );
+    await screen.findByLabelText(WORKS_ROOT_LABEL);
+    expect(gets).toBe(2);
+    fireEvent.change(input(), { target: { value: "/Volumes/新盘/书" } });
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(input()).toHaveValue("/Volumes/新盘/书");
+  });
+
   /**
    * **判据 F2。** 点左边那一项，右边真的换成这一格。
    *

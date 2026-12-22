@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -36,6 +37,13 @@ RECENT_ROUNDS = 4
 AUTHOR_LIMIT = 300
 AI_LIMIT = 1200
 RATIONALE_LIMIT = 80
+# 每条提议实际改了什么（AITRUST 第 3 条，作者 12-22「全部修改。」）：~~只有类别、动哪里、AI 自己写的理由~~——指示却要替身「写坏的放弃」「前后自相矛盾就放弃」，
+# 它看不见内容。现在给改前改后，新写的正文给全文（`proposal_contents`，同 `read_proposal_versions` 那一套 `agent._version_content`，不截）。
+# 整份简报里这一块总共不超过 `CONTENT_LIMIT` 字（照发出去的 JSON 数）；放不下的那一条标「内容没有全部给出」，**没看全的不许采纳**（`adopt_on_backend`
+# 后端自己挡）。3 万字：一段交接写回来的正文 3000–5000 字，加上改前改后那几段，待处理的几条一般放得下；再多就该分几步拍板。
+CONTENT_LIMIT = 30_000
+CONTENT_NOT_SHOWN = "内容没有全部给出"
+CONTENT_NOT_SHOWN_WHY = "这一条的改动内容没有全部给出，全自动模式不采纳，留给作者定。"
 GOAL_LIMIT = 4000
 
 DECISIONS = ("adopt", "reject")
@@ -205,15 +213,56 @@ def pending_proposals(package: str, thread_id: str, needs_author: NeedsAuthorMar
     work = load_work(package)
     state = load_current_state(package)
     versions = versions_of(package, [str(item["id"]) for item in items])
+    contents = proposal_contents(package, thread_id, work, items)
     return [{
         "id": str(item["id"]), "kind": str(item["kind"]),
         "subject": subject_of(item, state),
+        "content": contents.get(str(item["id"])),
+        "shownInFull": str(item["id"]) in contents,
+        # 交接写回来没写完的那一段（AITRUST 第 2 条，理由末尾也写着；理由只留前 `RATIONALE_LIMIT` 字，那一句可能被截掉，这里单列）。
+        "proseCut": _prose_cut_sentence(package, str(item["id"])),
         "rationale": _head(str(item.get("rationale") or ""), RATIONALE_LIMIT),
         "locked": thread_item_lock_message(work, package, thread_id, item),
         "version": version_label(versions[str(item["id"])][1], versions[str(item["id"])][2]) if versions[str(item["id"])][2] > 1 else None,
         "drifted": _drifted(package, thread_id, item, work),
         "needsAuthor": _backend_needs_author(package, item, work) or marked.get(str(item["id"])),
     } for item in items]
+
+
+def _prose_cut_sentence(package: str, item_id: str) -> str | None:
+    from .handoff_store import prose_cut_of
+    from .writer import CUT_SENTENCES
+
+    cut = prose_cut_of(package, item_id)
+    return None if cut is None else CUT_SENTENCES.get(cut, cut)
+
+
+def proposal_contents(package: str, thread_id: str, work: Mapping[str, Any], items: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """待处理的每一条实际改了什么（见 `CONTENT_LIMIT` 上面那段）：`{条目 id: 那一条的内容（JSON）}`，放不下、取不出的不在里面（= 没看全）。
+    正文类：新写的全文 + 和书里比的改前改后那几段（`agent_tools.version_text_changes`，按同一家还原的那一份比，`family_text_views`）；别的类：改前
+    （提议记下时那一样的样子，`base`）和改后（提议里的那几格）。一条一条按清单先后放，放不下那一条跳过、后面短的照放。"""
+    from .agent import _version_content
+    from .agent_tools import family_text_views
+    from .change_set import family_items
+
+    out: dict[str, str] = {}
+    used = 0
+    for item in items:
+        try:
+            family = family_items(package, thread_id, str(item["id"])) or [dict(item)]
+            views = family_text_views(work, package, thread_id, family)
+            content = _version_content(dict(work), dict(item), views, clip=False)
+        except Exception as error:  # noqa: BLE001 - 取不出来就是没看全：不采纳，留给作者
+            _LOG.warning("auto step: content of item=%s not shown reason=%s", item["id"], type(error).__name__)
+            continue
+        if not str(item["kind"]).startswith("text."):
+            content = {"before": item.get("base"), "after": content.get("fields")}
+        text = json.dumps(content, ensure_ascii=False, default=str)
+        if used + len(text) > CONTENT_LIMIT:
+            continue
+        used += len(text)
+        out[str(item["id"])] = text
+    return out
 
 
 def brief(*, goal: str, step: int, max_steps: int | None, rounds: Sequence[Mapping[str, Any]],
@@ -251,7 +300,13 @@ def brief(*, goal: str, step: int, max_steps: int | None, rounds: Sequence[Mappi
                 parts.append(DRIFTED_LINE + (f"：{one['needsAuthor']}" if one.get("needsAuthor") else ""))
             elif one.get("needsAuthor"):
                 parts.append(NEEDS_AUTHOR_LINE.format(why=one["needsAuthor"]))
+            if one.get("proseCut"):
+                parts.append(f"正文没写完（{one['proseCut']}），不要采纳")
             lines.append("- " + "；".join([*parts, lock]))
+            if one.get("content"):
+                lines.append(f"  改动内容：{one['content']}")
+            elif "shownInFull" in one:
+                lines.append(f"  （{CONTENT_NOT_SHOWN}：这一条太长或取不出来，不要采纳；可以放弃，或者留给作者）")
     else:
         lines.append("这条对话里没有待处理的提议。")
     return "\n".join(lines)
@@ -432,6 +487,11 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
     return {"runId": run_id, "step": step, "decisions": answered, "dropped": dropped, "next": next_step}
 
 
+PROSE_INCOMPLETE = "prose_incomplete"
+CONTENT_NOT_SHOWN_CODE = "content_not_shown"
+PROSE_INCOMPLETE_WHY = "这一段正文没写完，全自动模式不采纳，留给作者定。"
+
+
 def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[str, Any]], pending: Sequence[Mapping[str, Any]],
                      still_open: Callable[[], bool] | None, adopted: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """替身拍了「采纳」的每一条都在回包之前直接在后端做（全部 69 类收官，order-adopt-b6；老库未知类由 `adopt_items` 立即回 `not_on_backend`）：
@@ -439,11 +499,20 @@ def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[s
 
     `adopted`：每写成一条就把它的 id 加进去（作者点了停止时 `auto_stop.stop` 回的就是这一份，`Flight.adopted`）。"""
     from . import adopt as adopt_module
+    from . import handoff_store
 
-    del pending
+    shown = {str(one["id"]): one.get("shownInFull") for one in pending}
     mine = [str(one["itemId"]) for one in decisions if one["decision"] == "adopt"]
     done: dict[str, dict[str, Any]] = {}
     for index, item_id in enumerate(mine):
+        # 交接写回来、没写完的那一段（AITRUST 第 2 条）：全自动模式不采纳，留给作者定（后端自己挡，不只写在提示词里）。
+        if handoff_store.prose_cut_of(package, item_id) is not None:
+            done[item_id] = adopt_module.AdoptOne(item_id=item_id, outcome="refused", code=PROSE_INCOMPLETE, why=PROSE_INCOMPLETE_WHY).public()
+            continue
+        # 简报里没给全内容的那一条（AITRUST 第 3 条）：替身没看全，不采纳（同上，后端自己挡）。
+        if shown.get(item_id) is False:
+            done[item_id] = adopt_module.AdoptOne(item_id=item_id, outcome="refused", code=CONTENT_NOT_SHOWN_CODE, why=CONTENT_NOT_SHOWN_WHY).public()
+            continue
         outcome = adopt_module.adopt_items(package, thread_id, [item_id], by="auto", batch=mine[index:], still_open=still_open)
         done[item_id] = outcome.results[0].public()
         if adopted is not None and outcome.results[0].outcome == "adopted":

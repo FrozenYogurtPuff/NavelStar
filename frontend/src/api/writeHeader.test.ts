@@ -81,10 +81,11 @@ describe("不经 attempt 的写请求，各自带", () => {
     expect(sent.map(({ method, header }) => [method, header])).toEqual([["POST", "1"]]);
   });
 
-  it("agent/transport.ts：探模型配没配（probeModel）", async () => {
+  it("agent/transport.ts：探模型配没配（probeModel）不再是写请求（BACKUP2：只读的 GET /agent/model-status）", async () => {
     const { sent, fetch } = recorder();
     await probeModel(fetch);
-    expect(writes(sent).map(({ header }) => header)).toEqual(["1"]);
+    expect(sent).toHaveLength(1);
+    expect(writes(sent)).toEqual([]);
   });
 
   it("agent/transport.ts：全自动模式走一步（requestAutoStep）", async () => {

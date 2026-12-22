@@ -132,6 +132,9 @@ export type LiveQueued<T> = {
   streamed: boolean;
 };
 
+/** 还不知道名次（面板还没报上来）：先排在队尾，重算时知道了再补上、挪回原位（`fillRanks`）。 */
+export const LIVE_RANK_UNKNOWN = Number.MAX_SAFE_INTEGER;
+
 /** 一条提议的结论，名字照后端 `ChangeStatus`（`pending` 之外那五档）。 */
 export type LiveOutcome = "adopted" | "rejected" | "superseded" | "stale" | "reverted";
 
@@ -637,7 +640,7 @@ export function liveReduce<T>(
         itemId: event.itemId,
         target: event.target,
         versions: [event.itemId],
-        rank: Number.MAX_SAFE_INTEGER,
+        rank: LIVE_RANK_UNKNOWN,
         arrivedAt: event.now,
         changedAt: null,
         revealedAt: event.now,
@@ -1074,7 +1077,7 @@ function recount<T>(
   if (relocated) showing = after >= 0 ? after : queue.length - 1;
   let next: LiveState<T> = { ...state, queue, showing };
 
-  const rankOf = (itemId: string) => facts.get(itemId)?.rank ?? Number.MAX_SAFE_INTEGER;
+  const rankOf = (itemId: string) => facts.get(itemId)?.rank ?? LIVE_RANK_UNKNOWN;
   const rootOf = (itemId: string) => {
     const seen = new Set<string>([itemId]);
     let at = itemId;
@@ -1100,6 +1103,11 @@ function recount<T>(
     }
     // 放回来的不算这一轮流过来的（`streamed: false`）：不自动跳过去，作者自己点撤销的，光标照旧停在他那一处。
     next = enqueue(next, { ...one, streamed: false }, now, []);
+  }
+  const ranked = fillRanks(next, facts);
+  if (ranked !== next) {
+    changed = true;
+    next = ranked;
   }
   if (!changed) return state;
   next = { ...next, emptied: next.queue.length === 0 && (state.queue.length > 0 || state.emptied) };
@@ -1224,6 +1232,23 @@ function indexOfItem<T>(
   itemId: string,
 ): number {
   return queue.findIndex((item) => item.versions.includes(itemId));
+}
+
+/**
+ * **进队时还不知道名次的那一格（`LIVE_RANK_UNKNOWN`），知道了就补上、挪回它该在的位置，光标跟着那一格走。**
+ *
+ * 开页、换对话之后马上点一张卡的 ↗：卡已经画出来了、面板还没把这条对话的提议报上来（会话那份目录刚清空），会话给不出名次，那一条先摆在
+ * 队尾；别的几条晚一步报上来，都插到它前面。~~之后名次报到了也不动它~~：作者点的是第一条，胶囊写「3/3」、列表里它排在最后（门槛两次红在
+ * `live-capsule-first-entry.spec.ts` 的 a，12-23 查清）。已经有名次的不动——这里只补不知道的，不重排。
+ */
+function fillRanks<T>(state: LiveState<T>, facts: ReadonlyMap<string, LiveFact<T>>): LiveState<T> {
+  const missing = (slot: LiveQueued<T>) => slot.rank === LIVE_RANK_UNKNOWN && facts.has(slot.itemId);
+  if (!state.queue.some(missing)) return state;
+  const shown = state.showing;
+  const placed = state.queue
+    .map((slot, index) => ({ slot: missing(slot) ? { ...slot, rank: (facts.get(slot.itemId) as LiveFact<T>).rank } : slot, index }))
+    .sort((left, right) => left.slot.rank - right.slot.rank || left.index - right.index);
+  return { ...state, queue: placed.map((one) => one.slot), showing: shown < 0 ? shown : placed.findIndex((one) => one.index === shown) };
 }
 
 /**

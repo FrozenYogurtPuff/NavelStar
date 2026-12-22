@@ -952,6 +952,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/model-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Model Status */
+        get: operations["get_agent_model_status_agent_model_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/chat": {
         parameters: {
             query?: never;
@@ -4408,6 +4425,7 @@ export interface components {
          * BackupStatus
          * @description 书架上「上次备份」那一行（`auto_backup.backup_status`）。`off`：没设备份文件夹，不画；`missing`：备份文件夹找不到；
          *     `never`：还没备份过；`done`：`at` 是上一份的时间（UTC，`Z` 结尾）。只看备份文件夹，不碰书。
+         *     最近一次没备成（BACKUP2 第 5 条）：`failure` 是给作者看的原因（同「立即备份」里那几句），`failedAt` 是那一刻；之后备成了两格都是空的。
          */
         BackupStatus: {
             /**
@@ -4417,6 +4435,10 @@ export interface components {
             state: "off" | "missing" | "never" | "done";
             /** At */
             at: string | null;
+            /** Failure */
+            failure?: string | null;
+            /** Failedat */
+            failedAt?: string | null;
         };
         /**
          * BatchDeletionImpactResponse
@@ -7610,6 +7632,17 @@ export interface components {
             usable: boolean;
             /** Reason */
             reason: string | null;
+        };
+        /**
+         * ModelStatusResponse
+         * @description `GET /agent/model-status`（BACKUP2 第 2 条）：这本书能说话。不能说话时回 503，回包同 `/agent/chat` 那两种（`error` + `detail`）。
+         */
+        ModelStatusResponse: {
+            /**
+             * Configured
+             * @constant
+             */
+            configured: true;
         };
         /** NarrativePoint */
         "NarrativePoint-Input": {
@@ -11727,6 +11760,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizerStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_model_status_agent_model_status_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStatusResponse"];
                 };
             };
             /** @description Validation Error */

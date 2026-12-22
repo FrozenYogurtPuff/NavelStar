@@ -537,3 +537,37 @@ def test_what_the_compaction_says_back_is_plain_and_has_no_prefix() -> None:
     assert _c()._failure_sentence(RuntimeError("boom")) == "模型返回错误。"
     from pydantic_ai.exceptions import ModelHTTPError
     assert _c()._failure_sentence(ModelHTTPError(503, "m", {"error": "x"})) == RUN_ERROR_SENTENCES["provider_unavailable"]
+
+
+def test_auto_compression_that_failed_waits_for_the_thread_to_grow_and_stops_after_two_failures(
+    seeded: Path, script: _Script, summary: _Summary, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据（AITRUST 第 4 条）：~~过了自动线、压缩失败，下一轮收尾又起一次~~（实测 7 轮发了 6 次）。现在：失败一次，下一轮只说一句不再压；对话又长了一截
+    （一条控制线那么长）再试一次；连续两次失败就停，再长也不自动压，作者看得见最近那一句「压缩未完成」的原因；记在库里（重启不清零）；作者手动压
+    不受限制，成功一次清零。变异点：失败了照旧每轮重压；失败次数只记在进程里。"""
+    client = TestClient(create_app(seeded))
+    _five_rounds(seeded, script, client)
+    assert _c().wait_idle(seeded, T)
+    rounds = collab_module.load_history_rounds(seeded, T, with_summary=False)
+    from backend.context_length import estimate_messages
+    keep = estimate_messages(rounds[-1]) + 200
+    monkeypatch.setenv(LINES, f"1,1,{keep}")
+    summary.boom = RuntimeError("connection reset by peer")
+    long_words = "她推门进来，雨水顺着伞骨往下淌，灯影在墙上晃了一下。" * 120
+
+    _say(seeded, script, "第六轮原话：过线了", ["第六轮回答"])
+    assert _c().wait_idle(seeded, T) and len(summary.asked) == 1
+    _say(seeded, script, "第七轮原话：再说一句", ["第七轮回答"])
+    assert _c().wait_idle(seeded, T) and len(summary.asked) == 1  # 同一段内容失败过：不再压
+    _say(seeded, script, "第八轮原话：" + long_words, ["第八轮回答"])
+    assert _c().wait_idle(seeded, T) and len(summary.asked) == 2  # 又长了一截：再试一次
+    for words in ("第九轮原话：" + long_words, "第十轮原话：" + long_words):
+        _say(seeded, script, words, ["回答"])
+        assert _c().wait_idle(seeded, T) and len(summary.asked) == 2  # 连着两次失败：停，等作者手动压
+    compaction = client.get(f"/agent/threads/{T}/length").json()["compaction"]
+    assert compaction["last"]["outcome"] == "failed" and compaction["last"]["detail"] == "模型返回错误。"
+    assert _c()._auto_failures(seeded, T)[0] == 2  # 在协作库里：重启程序照旧是 2
+
+    summary.boom = None
+    assert _c().compact_now(seeded, T, "manual")["outcome"] == "replaced"
+    assert _c()._auto_failures(seeded, T) == (0, None)

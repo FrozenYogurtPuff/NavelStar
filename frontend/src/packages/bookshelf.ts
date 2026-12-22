@@ -28,17 +28,21 @@ export type BookDetail = {
   backup: BackupState;
 };
 
+/**
+ * `failure`（BACKUP2 第 5 条）：最近一次没备成的原因（后端 `auto_backup._reason` 那几句，同「立即备份」），之后备成了就没有。老后端不给。
+ */
 export type BackupState =
   | { state: "off" }
-  | { state: "missing" }
-  | { state: "never" }
-  | { state: "done"; at: string };
+  | { state: "missing"; failure?: string }
+  | { state: "never"; failure?: string }
+  | { state: "done"; at: string; failure?: string };
 
 function backupStateOf(value: unknown): BackupState {
   if (typeof value !== "object" || value === null) return { state: "off" };
-  const held = value as { state?: unknown; at?: unknown };
-  if (held.state === "done" && typeof held.at === "string") return { state: "done", at: held.at };
-  if (held.state === "missing" || held.state === "never") return { state: held.state };
+  const held = value as { state?: unknown; at?: unknown; failure?: unknown };
+  const failure = typeof held.failure === "string" && held.failure.trim() !== "" ? { failure: held.failure } : {};
+  if (held.state === "done" && typeof held.at === "string") return { state: "done", at: held.at, ...failure };
+  if (held.state === "missing" || held.state === "never") return { state: held.state, ...failure };
   return { state: "off" };
 }
 
@@ -159,6 +163,20 @@ export function backupLine(backup: BackupState, now: Date): string | null {
   return `上次备份：${backupMoment(then, now)}`;
 }
 
+/**
+ * 最近一次没备成（BACKUP2 第 5 条）：「上次备份」那一行下面另起一行照实说，原因（后端 `_reason` 那几句）去掉句末的句号接在后面；
+ * ~~只进日志、照旧写「上次备份：…」~~。备成过的写「之后备份失败：…」，没备成过的写「备份失败：…」。下一次备成就没了（`null`）。
+ * 备份文件夹找不到时不说（那一行已经说了找不到，没备成就是因为它）。~~接在同一行后面~~：书下面那一栏只有封面宽，同一行里这半句整个被截掉，
+ * 作者不悬停就看不见没备成。
+ */
+export function backupFailureLine(backup: BackupState): string | null {
+  if (backup.state === "off" || backup.state === "missing" || backup.failure === undefined) return null;
+  const reason = backup.failure.replace(/[。.]$/u, "");
+  return backup.state === "never" ? `${BACKUP_FAILED}：${reason}` : `之后${BACKUP_FAILED}：${reason}`;
+}
+
+export const BACKUP_FAILED = "备份失败";
+
 export const BACKUP_FOLDER_MISSING = "备份文件夹找不到";
 export const NEVER_BACKED_UP = "还没备份过";
 
@@ -196,6 +214,8 @@ export type ShelfBook = {
   updated: string | null;
   /** 「上次备份：…」/「还没备份过」/「备份文件夹找不到」；没设备份文件夹是 `null`（不画）。 */
   backup: string | null;
+  /** 最近一次没备成：「之后备份失败：…」/「备份失败：…」，另起一行（`backupFailureLine`）；没有是 `null`。 */
+  backupFailure: string | null;
 };
 
 /**
@@ -211,7 +231,7 @@ export function shelfBooks(
   return roster.map((name) => {
     const detail = details.find((one) => samePackage(one.name, name));
     if (detail === undefined) {
-      return { name, title: displayPackageName(name), facts: null, updated: null, backup: null };
+      return { name, title: displayPackageName(name), facts: null, updated: null, backup: null, backupFailure: null };
     }
     return {
       name,
@@ -222,13 +242,14 @@ export function shelfBooks(
           : chapterWordLine(detail.chapterCount, detail.wordCount),
       updated: updatedLine(detail.updatedAt, now),
       backup: backupLine(detail.backup, now),
+      backupFailure: backupFailureLine(detail.backup),
     };
   });
 }
 
 /** 这一本书说给读屏听的名字：书名，再加上那两行小字（有的话）。 */
 export function bookAccessibleName(book: ShelfBook): string {
-  return [book.title, book.facts, book.updated, book.backup]
+  return [book.title, book.facts, book.updated, book.backup, book.backupFailure]
     .filter((part): part is string => part !== null)
     .join("，");
 }

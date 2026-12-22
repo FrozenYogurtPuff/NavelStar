@@ -44,6 +44,10 @@ export type RunErrorCode =
   | "provider_not_found"
   | "provider_rate_limit"
   | "provider_unavailable"
+  // AITRUST 第 5 条（作者 12-22）：余额不足 / 额度用完 / 欠费、请求被内容审核拦下、一轮 100 步到顶（后端 `run_errors.py` 认）。
+  | "provider_billing"
+  | "provider_content_blocked"
+  | "step_limit"
   /*
     对话本身太长（长对话第二步，单 33；合同 `contracts/long-chat-2.json` 的 `tooLong`）：不叫作者缩小范围——缩小范围没用。后端报这一句的同时已经在后台开压，
     协作栏等它压完把那一句重发一次（`CollabThread` 的 `tooLongFailure`），还不行给「压缩」「＋ 新对话」两颗。
@@ -57,8 +61,12 @@ export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
   context_too_long: "本轮内容超出了模型可接受的长度。请缩小范围后重试，或换用上下文更长的模型。",
   provider_auth: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「设置 · 模型」中检查。",
   provider_not_found: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「设置 · 模型」中检查。",
-  provider_rate_limit: "请求过于频繁或额度已用完，请稍后重试。",
+  // ~~「或额度已用完」~~（AITRUST 第 5 条）：额度用完另是一类（`provider_billing`），稍后重试也没用。
+  provider_rate_limit: "请求过于频繁，请稍后重试。",
   provider_unavailable: "服务暂时无法响应，请稍后重试。",
+  provider_billing: "服务商账户余额不足或额度已用完。请充值，或在「设置 · 模型」中换用其他服务商。",
+  provider_content_blocked: "服务商的内容审核拦截了本次请求。请修改相关内容后重试，或换用其他模型。",
+  step_limit: "本轮已达到 100 步上限，已停止。已提出的修改保留在提议列表中，发送「继续」可以接着做。",
   // 单 33 第二步返修 b（作者 11-11 批的原句，be `run_errors.py` / 合同 run-errors.json 同一句）；~~「这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。」~~
   thread_too_long: "对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。",
 };

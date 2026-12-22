@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
@@ -190,6 +190,7 @@ from .run_errors import (
     CONTEXT_TOO_LONG,
     EMPTY_REPLY,
     RUN_ERROR_SENTENCES,
+    STEP_LIMIT_REQUESTS,
     THREAD_CAUSE_SHARE,
     THREAD_TOO_LONG,
     run_error_code,
@@ -1086,17 +1087,40 @@ async def _decide_all(deps: AgentDeps, given: list[DecisionArg], args: dict[str,
 # （第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节），`semantic_search.py`、`vector_index.py` 整个删了。
 
 
+def _draft_of_item(ctx: RunContext[AgentDeps], item_id: str) -> str | dict[str, Any]:
+    """`check_draft` 给了提议编号（AITRUST 第 6 条）：取这条对话里那一条提议写的正文；取不到回 `{found: false, reason}`。"""
+    from .change_set import get_item_in_thread
+
+    found = get_item_in_thread(ctx.deps.package, item_id)
+    if found is None or found[1] != ctx.deps.thread_id:
+        return {"found": False, "reason": f"这条对话里没有提议「{item_id}」。"}
+    text = (found[0].get("payload") or {}).get("text")
+    if not isinstance(text, str) or not text.strip():
+        return {"found": False, "reason": f"提议「{item_id}」没有正文可查（不是写正文的那几类）。"}
+    return text
+
+
 def check_draft_tool(
     ctx: RunContext[AgentDeps],
     chapter_id: Annotated[str, Field(description="草稿要放进的那一章的 id。")],
-    draft_text: Annotated[str, Field(description="要检查的草稿全文。")],
+    draft_text: Annotated[str | None, Field(description="要检查的草稿全文。要查的是已经记进提议列表的那一段，改填 item_id，不用再抄一遍。")] = None,
     at: Annotated[str | None, Field(description='按哪一刻查出场：时间点 id、"now" 或 "origin"；不填按这一章挂的时间点，章没挂时间点时按此刻。')] = None,
     card_ids: Annotated[list[str] | None, Field(description="只查这几张概念卡（id 列表）；不填查全部。")] = None,
+    item_id: Annotated[str | None, Field(description="要查提议列表里的那一条正文（插入、改写、新章）：填它的 id，后端自己取字，不用填 draft_text。")] = None,
 ) -> dict[str, Any]:
     """检查一段草稿：有没有写到这一刻还没出场或已经退场的人和物。只读，不改作品；作者要求检查草稿时用。"""
+    args = {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids, "item_id": item_id}
+    # 给提议编号（AITRUST 第 6 条，~~只收全文~~：要 AI 把整段草稿再抄一遍）：后端从提议里取字。原来传全文的照旧收。
+    if item_id:
+        picked = _draft_of_item(ctx, item_id)
+        if isinstance(picked, dict):
+            return ctx.deps.call("check_draft", args, picked)
+        draft_text = picked
+    if draft_text is None:
+        return ctx.deps.call("check_draft", args, {"found": False, "reason": "draft_text 和 item_id 至少填一个。"})
     result = _no_chapters(ctx, "check", chapter_id) or check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id,
                                                                   package=ctx.deps.package)
-    return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
+    return ctx.deps.call("check_draft", args, result)
 
 
 def read_writing_rules_tool(
@@ -1404,20 +1428,23 @@ def _version_clip(value: Any) -> tuple[Any, bool]:
     return value, False
 
 
-def _version_content(work: dict[str, Any], item: dict[str, Any], views: dict[str, VersionView]) -> dict[str, Any]:
+def _version_content(work: dict[str, Any], item: dict[str, Any], views: dict[str, VersionView], *, clip: bool = True) -> dict[str, Any]:
     """一版的内容：正文类是 `new_text`，加上和书里比改了什么（`changes`，`agent_tools.version_text_changes`：书里那几段、这一版单独落到书里
     以后那几段，书里的段号；`views` 是 `family_text_views` 还原的各版记下那一刻的样子；已采纳的已经在书里了，只说一句）；别的类是提议里
-    作者看得懂的那几格（`fields`）。"""
+    作者看得懂的那几格（`fields`）。
+
+    `clip=False`：一个字不截（全自动模式的简报，`auto_step.proposal_contents`：新写的正文给全文，放不放得下由那边按总量定）。"""
     payload = item["payload"] if isinstance(item.get("payload"), dict) else {}
+    cutter: Callable[[Any], tuple[Any, bool]] = _version_clip if clip else (lambda value: (value, False))
     if str(item["kind"]).startswith("text."):
-        text, cut = _version_clip(str(payload.get("text", "")))
+        text, cut = cutter(str(payload.get("text", "")))
         content: dict[str, Any] = {"new_text": text, **({"truncated": True} if cut else {})}
         if item["status"] == "adopted":
             content["changes"] = {"note": "这一版已经采纳、写进书里了，书里现在的样子用 read_chapter 读"}
         else:
             content["changes"] = version_text_changes(work, item, views.get(str(item["id"])))
         return content
-    fields, cut = _version_clip({key: value for key, value in payload.items() if not _VERSION_HIDDEN_KEYS.search(key)})
+    fields, cut = cutter({key: value for key, value in payload.items() if not _VERSION_HIDDEN_KEYS.search(key)})
     return {"fields": fields, **({"truncated": True} if cut else {})}
 
 
@@ -2712,8 +2739,13 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}, None
     # 段号标记（`[N] `）照着前后文抄进了正文：~~不记、正文留在交接单上~~ 摘掉再记（`clean_prose` 摘的，单子 order-be-writer-auto-resolve；标记照旧
     # 漏不进书里，单子 order-be-paragraph-markers）。
-    return {"writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
-            "package": package.sizes()}, prose
+    written: dict[str, Any] = {"writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
+                               "package": package.sizes()}
+    # 没写完（AITRUST 第 2 条，`writer.stream_prose` 已经接着写过一次）：已经写出来的字照样进清单，回包、卡上都写明（`_record_written`）。
+    cut = deps.writer.last_cut
+    if cut is not None:
+        written["incomplete"] = {"reason": cut, "message": writer_module.CUT_SENTENCES[cut]}
+    return written, prose
 
 
 async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, Any], written: dict[str, Any], prose: str) -> dict[str, Any]:
@@ -2725,7 +2757,12 @@ async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, 
     from . import writer as writer_module
 
     handoff_id = approval.handoff_id
-    recorded = await asyncio.to_thread(_record_prose, deps, approval.handoff, prose)
+    # 没写完的（AITRUST 第 2 条）：卡上的理由末尾写明那一句，作者看得见；能照常改、照常用，由作者定。
+    incomplete = written.get("incomplete")
+    sentence = str(incomplete["message"]) if isinstance(incomplete, dict) else ""
+    handoff = approval.handoff if not sentence else replace(
+        approval.handoff, rationale=writer_module.with_note(approval.handoff.rationale, sentence))
+    recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
     if "error" in recorded:
         # 写的这一阵段落锁了、那一章没了、换成了只读……：记不进去，正文照样留在交接单上，~~直接丢~~（单子 order-be-keep-unrecorded-prose）。~~书改了、
         # 位置对不上~~：对着现在的书放（`writer.record_prose`），不再走这里。
@@ -2737,8 +2774,11 @@ async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, 
         result = {"error": str(recorded["error"]), "message": UNRECORDED_LINE.format(chars=manuscript_character_count(prose), reason=reason, id=handoff_id),
                   "handoff_id": handoff_id, "unrecorded": True}
     else:
-        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(recorded["item"]["id"]))
+        cut = str(incomplete["reason"]) if isinstance(incomplete, dict) else None
+        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(recorded["item"]["id"]), cut)
         result = {**recorded, "prose": prose, **written}
+        if sentence:
+            result["message"] = f"{recorded['message']}{sentence}"
     return deps.call("write_prose", args, result)
 
 
@@ -3734,6 +3774,8 @@ def _current_payload_text(payload: dict[str, Any]) -> str | None:
 # About 1,500 Chinese characters fits roughly seven or eight short chapter summaries
 # while leaving the model room for the current request and its answer.
 CHAPTER_RECAP_BUDGET = 1500
+# 前面一章摘要都没有时，前情提要只这一句（AITRUST 第 6 条）。
+NO_RECAP = "前面 {count} 章都还没有摘要。"
 
 
 def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) -> str | None:
@@ -3752,9 +3794,11 @@ def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) 
     selected: list[str] = []
     used = len("前情提要：")
     summary = summary_reader(package)
+    found = 0
     for chapter in reversed(chapters[:current_index]):
-        text = summary(chapter) or NO_SUMMARY
-        line = f"{chapter.get('title') or '未命名章节'}：{text}"
+        got = summary(chapter)
+        found += got is not None
+        line = f"{chapter.get('title') or '未命名章节'}：{got or NO_SUMMARY}"
         extra = len(line) + (1 if selected else 0)
         if selected and used + extra > CHAPTER_RECAP_BUDGET:
             break
@@ -3762,6 +3806,9 @@ def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) 
         used += extra
     if not selected:
         return None
+    if not found:
+        # 前面一章摘要都没有（AITRUST 第 6 条）：~~每一章各写一句「这一章还没有摘要」~~，合成一句。有的有、有的没有照旧一章一行。
+        return f"前情提要：{NO_RECAP.format(count=current_index)}"
     selected.reverse()
     return "前情提要：\n" + "\n".join(selected)
 
@@ -4369,12 +4416,35 @@ def _live_usage_event_class() -> Any:
     return LiveUsageEvent
 
 
+# 对话模型自己的回复没说完就断了（AITRUST 第 2 条）：这一轮末尾说一句（`_reply_cut`）。正文那一路见 `writer.CUT_SENTENCES`。
+REPLY_CUT_SENTENCES: dict[str, str] = {
+    "length": "（回复未写完：已达到模型的输出长度上限。）",
+    "content_filter": "（回复未写完：服务商的内容审核拦截了后面的内容。）",
+}
+
+
+def _reply_cut(messages: list[Any], noted: list[str]) -> list[Any]:
+    """这一轮最后那一条回复是因为长度上限 / 内容拦截断掉的、而且已经说了字：末尾加一段那一句（`REPLY_CUT_SENTENCES`），记进 `noted`（事件流
+    收尾时推出去）。存下的、下一轮重发给模型的都是加过的这一份。没断的原样交回。"""
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    last = next((index for index in range(len(messages) - 1, -1, -1) if isinstance(messages[index], ModelResponse)), None)
+    if last is None:
+        return messages
+    response = messages[last]
+    note = REPLY_CUT_SENTENCES.get(str(response.finish_reason))
+    if note is None or not any(isinstance(part, TextPart) and part.content.strip() for part in response.parts):
+        return messages
+    noted.append(note)
+    return [*messages[:last], replace(response, parts=[*response.parts, TextPart(note)]), *messages[last + 1:]]
+
+
 def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
                              live: _LiveRound | None = None,
                              describe: Callable[[BaseException], str] = describe_run_error,
                              local_call: Callable[[Any], bool] = lambda _call_id: False,
                              refine_code: Callable[[str | None, Exception], str | None] = lambda code, _error: code,
-                             persona: PersonaRound | None = None) -> Any:
+                             persona: PersonaRound | None = None, reply_note: Callable[[], str | None] = lambda: None) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
@@ -4491,6 +4561,16 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                     async for event in auto_retry.with_side_events(persona.rewrite()):
                         async for one in self.persona_events(event):
                             yield one
+            # 对话模型自己的回复被长度截断 / 内容拦截断了（AITRUST 第 2 条，`_reply_cut`）：这一轮照常收尾，末尾另起一段说一句（存下的那一份里也有它）。
+            note = reply_note()
+            if note is not None and not self._error and not self._cancelled_run:
+                from pydantic_ai.messages import TextPart
+
+                part = TextPart(note)
+                async for event in super().handle_text_start(part):
+                    yield event
+                async for event in super().handle_text_end(part):
+                    yield event
             async for event in super().after_stream():
                 yield event
 
@@ -4573,6 +4653,30 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         raise
 
 
+def model_readiness(package: str) -> dict[str, str] | None:
+    """这本书现在能不能说话（`GET /agent/model-status`，BACKUP2 第 2 条）：能是 ``None``，不能是 `/agent/chat` 那一份 503 的回包
+    （`model_not_configured` / `model_unavailable`，话一字不差）。只读：不碰书、不打点、不算写入。
+
+    ~~页面打开书时发一次空的 `POST /agent/chat` 来探~~：那条路由标着打点，于是打开书就多一份「当天第一次改动前」——和它前一版没有差别。
+    判法同 `_dispatch` 请求里没带模型的那一路：设置里那个模型配没配好。"""
+    from .settings import ModelUnavailableError, reset_package, set_package
+
+    package_token = set_package(package)
+    try:
+        try:
+            model = configured_model()
+        except ModelUnavailableError as exc:
+            return {"error": "model_unavailable", "detail": str(exc)}
+    finally:
+        reset_package(package_token)
+    if not model:
+        return {"error": "model_not_configured", "detail": MODEL_NOT_CONFIGURED_DETAIL}
+    return None
+
+
+MODEL_NOT_CONFIGURED_DETAIL = "未配置模型；请前往「设置 · 模型」配置模型"
+
+
 async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                     focus: dict[str, Any], unsettled: list[str]) -> Any:
     from fastapi import HTTPException
@@ -4606,7 +4710,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content={
             "error": "model_not_configured",
-            "detail": "未配置模型；请前往「设置 · 模型」配置模型",
+            "detail": MODEL_NOT_CONFIGURED_DETAIL,
         })
     if not raw_body:
         raise HTTPException(status_code=400, detail="request body must be non-empty JSON")
@@ -4842,8 +4946,10 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     # 这一轮正常跑完、存下了（`on_complete`）：回答的原文留给起标题那一次（作者 11-18，`thread_title`）。停掉、出错的轮 `on_complete` 不来，这里是空的。
     completed_reply: list[str] = []
 
+    reply_cut: list[str] = []
+
     async def on_complete(result: Any) -> None:
-        messages = list(result.new_messages())
+        messages = _reply_cut(list(result.new_messages()), reply_cut)
         persist_round(messages, deps.close())
         completed_reply.append(_reply_text(messages))
 
@@ -4875,6 +4981,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         local_call=lambda call_id: deps.approval is not None and call_id == deps.approval.call_id,
         refine_code=refine_code,
         persona=persona,
+        reply_note=lambda: reply_cut[0] if reply_cut else None,
     )
     # 这一轮可能交给正文模型写：作者批准了一张（开跑时就挂上了），或者这一档起草了就写（允许修改·连贯、全自动模式）。
     writes = deps.approval is not None or mode in WRITE_ON_DRAFT_MODES
@@ -4902,6 +5009,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
             # `test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked`）。
             # 可能交给正文模型写的那一轮：多挂一个 `write_prose`，挂上交接单的那一步由本地替对话模型发出（`_handoff_writing_model`）；别的轮两样都没有。
             # 调试页要的「真发出去的那一份」在最里面那一层记（`request_record.recording_model`）：交接单那一层本地交回的那一步不经过它。
+            from pydantic_ai.usage import UsageLimits
+
             recorded = recording_model(model, deps)
             response = await adapter.dispatch_request(
                 filtered_request, agent=_get_agent(),
@@ -4910,6 +5019,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                 instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
                 model_settings=model_settings, run_id=round_id,
                 toolsets=[_approval_toolset()] if writes else None,
+                # 一轮最多向模型发几次请求（AITRUST 第 5 条）：~~库的默认 50~~，显式 100；到顶照实说（`run_errors.STEP_LIMIT`），这一轮照「失败」存下来，发「继续」接着做。
+                usage_limits=UsageLimits(request_limit=STEP_LIMIT_REQUESTS),
             )
     except BaseException:
         settle_approval()

@@ -47,15 +47,22 @@ export function BackupRootPanel({ land = false }: { land?: boolean }) {
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
 
-  const applyLoaded = (root: BackupRoot) => {
+  /*
+    作者动过这一格没有（BACKUP2 收尾，CONTROL 12-22）：~~读回来一律 `setTyped`~~——开发版是 StrictMode，挂上时读两次，第一次回来画出输入框、
+    作者开始打字，第二次晚到把打好的字冲成存着的那一份（e2e 满负载时填好的路径被冲成空的，「保存」存进去的是空串）。改成：动过以后，晚到的
+    首读只更新 `load`（「立即备份」照旧按存下来的那一份判断），不动输入框；保存成功后照旧整份换成后端回的那一份。
+  */
+  const touched = useRef(false);
+
+  const applyLoaded = (root: BackupRoot, { keepTyped = false }: { keepTyped?: boolean } = {}) => {
     setLoad({ state: "ready", root });
-    setTyped(root.backupRoot);
+    if (!keepTyped) setTyped(root.backupRoot);
   };
 
   useEffect(() => {
     void (async () => {
       const result = await fetchBackupRoot();
-      if (result.ok) applyLoaded(result.backupRoot);
+      if (result.ok) applyLoaded(result.backupRoot, { keepTyped: touched.current });
       else setLoad({ state: "failed", detail: result.failure.detail });
     })();
   }, []);
@@ -130,7 +137,10 @@ export function BackupRootPanel({ land = false }: { land?: boolean }) {
               <input
                 ref={pathRef}
                 value={typed}
-                onChange={(event) => setTyped(event.target.value)}
+                onChange={(event) => {
+                  touched.current = true;
+                  setTyped(event.target.value);
+                }}
                 placeholder={BACKUP_ROOT_PLACEHOLDER}
                 aria-label={BACKUP_ROOT_LABEL}
                 className="w-full min-w-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2)"

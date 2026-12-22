@@ -51,6 +51,7 @@ from .release_manifest import CHANGELOG_NAME
 from .settings import (
     LOCAL_SETTINGS_KEYS,
     USER_SETTINGS_VERSION,
+    _replace_retrying,
     adopt_imported_settings,
     app_data_dir,
     app_root,
@@ -64,6 +65,7 @@ from .skills import SKILLS_DIR_NAME
 from .storage import (
     CURRENT_SCHEMA_VERSION,
     DB_FILENAME,
+    DERIVED_DIRNAME,
     PACKAGE_SUFFIX,
     closed_after,
     make_wal,
@@ -285,6 +287,11 @@ def book_record(work: Path) -> tuple[str | None, int]:
     return title, version
 
 
+def _rebuildable(relative: str) -> bool:
+    """书里这一样是不是能重建的索引（``derived/`` 底下的，同 `docs/spec/backend` 的「能从 work.sqlite3 重建的放 derived/」）。"""
+    return relative.startswith(f"{DERIVED_DIRNAME}/")
+
+
 def _left_out(name: str) -> bool:
     return name in _LEFT_OUT or name.startswith(_HOLDING_PREFIX) or _is_junk(name)
 
@@ -306,6 +313,16 @@ def _write_export(target: Path) -> None:
                 arcname = f"{BOOKS_DIR}/{name}/{relative}"
                 if not _is_sqlite(path):
                     archive.write(path, arcname)
+                    continue
+                if _rebuildable(relative):
+                    # `derived/` 里的是索引（全文、整理器……），坏了能重建（BACKUP2 第 6 条）：~~拍不下来就整个导出失败~~——作者的正文、设定、对话
+                    # 都导不出。拍不下来的跳过它，导回去以后那边自己重建。
+                    try:
+                        _snapshot(path, snapshot)
+                    except sqlite3.Error as exc:
+                        _LOG.warning("data migration export: skipped a damaged index in %s reason=%s", name, type(exc).__name__)
+                        continue
+                    archive.write(snapshot, arcname)
                     continue
                 _snapshot(path, snapshot)
                 if relative == DB_FILENAME:
@@ -657,6 +674,11 @@ def _check_books(contents: Path) -> list[dict[str, Any]]:
         for path in sorted(book.rglob("*")):
             check = "integrity_check" if path == work else "quick_check"
             if path.is_file() and _is_sqlite(path) and not _sqlite_ok(path, check):
+                if _rebuildable(path.relative_to(book).as_posix()):
+                    # 索引坏了（之前那一版导出时没跳过的）：不装它、照常导入，这边自己重建（BACKUP2 第 6 条）。
+                    _LOG.warning("data migration import: dropped a damaged index in %s", name)
+                    path.unlink()
+                    continue
                 raise _invalid(f"书「{stem}」的数据坏了（{path.relative_to(book).as_posix()} 校验不过），没有导入。")
         try:
             title, version = book_record(work)
@@ -813,7 +835,7 @@ def _write_backup(data: Path, token: str) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
         _write_export(partial)
         _verify(partial, _staging_root() / f"migration-check-{token}")
-        os.replace(partial, final)
+        _replace_retrying(partial, final)
     except MigrationRefused as exc:
         partial.unlink(missing_ok=True)
         raise MigrationRefused(500, "backup_failed", f"没能先把现在的数据另存一份（{exc.detail}），这次导入什么都没动。") from exc

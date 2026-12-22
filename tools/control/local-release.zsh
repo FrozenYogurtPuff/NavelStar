@@ -6,6 +6,8 @@
 #   zsh local-release.zsh changes <sha>                 列出上一个包到 <sha> 之间的提交（去掉 docs(tasks) 记录），说出这一次的出包目录；照着写 <目录>/CHANGELOG.md
 #   zsh local-release.zsh build [<sha>]                 读 <目录>/CHANGELOG.md（没写、留着「待填」不拼）→ 拼三个包（说明在签名之前进包）→ macos-arm64 本机冒烟
 #                                                       → verify-release.py；包放 NavelStar-releases/<日期>/（OUT=<目录> 可以换地方）
+#                                                       冒烟和核包的结果、包的 sha256 记在 <目录>/_ci-logs/build-check.txt；有一样没过就停（BUILD_FAILED）
+#   zsh local-release.zsh check <目录> <sha>            只看能不能发（冒烟、核包过了，包没再动过），不发；publish 自己也先走这一步
 #   zsh local-release.zsh publish <目录> <sha> [<标签>]   核包里的说明和 <目录>/CHANGELOG.md 相同 → 秘密扫描 → 推 main（只快进）→ 建预发布 Release、
 #                                                       挂包和冒烟日志；说明 = CHANGELOG.md + 提交范围 + 打包情况
 #
@@ -48,6 +50,21 @@ last_release() {
   gh release list --repo $REPO --limit 100 --json tagName -q '.[].tagName' | sed -nE 's/^(portable|local)-([0-9]+)$/\2 &/p' | sort -n | tail -1 | cut -d' ' -f2
 }
 
+# 这个目录里的包是不是 build 出来、冒烟和核包都过了的那几个：看 build 记下的结果，再比 sha256（拼完又动过就不认）。
+CHECK_FILE=_ci-logs/build-check.txt
+check_build() {
+  local dir=$1 want=$2 f=$1/$CHECK_FILE
+  [ -s $f ] || { echo "$f 没有：不知道冒烟和核包过没过，重新 build"; return 1; }
+  grep -qx "sha=$want" $f || { echo "$f 记的不是 $want：重新 build"; return 1; }
+  grep -qx 'smoke_macos_arm64_exit=0' $f || { echo "macos-arm64 冒烟没过，不发"; return 1; }
+  grep -qx 'verify_exit=0' $f || { echo "核包没过（verify-release.py），不发"; return 1; }
+  # 目录里这个提交的包要和记下的一样多、逐个对得上。
+  local -a zips; zips=($dir/NavelStar-*-$want.zip(N))
+  local listed=$(grep -cE '^[0-9a-f]{64}  NavelStar-' $f)
+  (( ${#zips} > 0 && ${#zips} == listed )) || { echo "目录里 ${#zips} 个包，记下的是 $listed 个：重新 build"; return 1; }
+  (cd $dir && grep -E '^[0-9a-f]{64}  NavelStar-' $CHECK_FILE | shasum -a 256 -c --status) || { echo "包和 build 时的不一样（拼完又动过）：重新 build"; return 1; }
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
@@ -82,9 +99,25 @@ build)
   smoke=0
   (cd $W && python3 packaging/smoke.py $arm --logs-out $D/_ci-logs/smoke-logs-macos-arm64) || smoke=$?
   (cd $D/_ci-logs && [ -d smoke-logs-macos-arm64 ] && /usr/bin/ditto -c -k --keepParent smoke-logs-macos-arm64 smoke-logs-macos-arm64.zip) || true
-  python3 $T/verify-release.py $D $sha
-  echo "BUILD_DONE dir=$D sha=$sha smoke_macos_arm64_exit=$smoke"
-  [ $smoke -eq 0 ]
+  verify=0
+  python3 $T/verify-release.py $D $sha || verify=$?
+  # 冒烟和核包的结果、三个包的 sha256 记下来，publish 照它决定发不发（check_build）。12-22 以前结果只打在屏幕上，publish 的说明固定写「冒烟过了」。
+  {
+    echo "sha=$sha"
+    echo "smoke_macos_arm64_exit=$smoke"
+    echo "verify_exit=$verify"
+    (cd $D && shasum -a 256 NavelStar-*-$sha.zip)
+  } > $D/$CHECK_FILE
+  if (( smoke != 0 || verify != 0 )); then
+    echo "BUILD_FAILED dir=$D sha=$sha smoke_macos_arm64_exit=$smoke verify_exit=$verify"
+    exit 1
+  fi
+  echo "BUILD_DONE dir=$D sha=$sha smoke_macos_arm64_exit=0 verify_exit=0"
+  ;;
+check)
+  D=${1:?目录}; sha=$($G -C $R rev-parse --short "${2:?sha}")
+  check_build $D $sha
+  echo "CHECK_OK dir=$D sha=$sha"
   ;;
 changes)
   sha=$($G -C $R rev-parse --short "${1:-main}"); full=$($G -C $R rev-parse $sha)
@@ -106,6 +139,7 @@ publish)
   fi
   if gh release view $tag --repo $REPO >/dev/null 2>&1; then echo "Release $tag 已经在了，不覆盖"; exit 1; fi
   ls $D/NavelStar-*-$sha.zip >/dev/null
+  check_build $D $sha
   # changelog 要先写好再发（作者 10-20）：在推 main、建 Release 之前就挡下来。
   [ -s $D/CHANGELOG.md ] || { echo "$D/CHANGELOG.md 还没写：先 changes $sha 看提交，用作者看得懂的话写这一版改了什么"; exit 1; }
   if grep -q '待填' $D/CHANGELOG.md; then echo "$D/CHANGELOG.md 还留着「待填」"; exit 1; fi
@@ -145,5 +179,5 @@ publish)
   echo "PUBLISH_DONE tag=$tag"
   ;;
 *)
-  sed -n 2,15p $0; exit 2 ;;
+  sed -n 2,17p $0; exit 2 ;;
 esac

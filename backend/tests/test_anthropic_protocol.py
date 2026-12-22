@@ -98,7 +98,7 @@ def _claude(requests: list[dict[str, Any]], name: str = CLAUDE, *, turns: list[s
     """一个假的 Anthropic 服务商：记下每一次 `/v1/messages` 的请求体，按次序回话。
 
     - `turns`：第几次对话请求回哪一串事件（不够就重复最后一串）；不给就每次回一段思考 + 一句话；
-    - `reject(body) -> str | None`：返回错误文字就回 400（Anthropic 的错误体），点名哪一格由它定；
+    - `reject(body) -> str | tuple | None`：返回错误文字就回 400（Anthropic 的错误体），点名哪一格由它定；返回 `(状态码, 错误体)` 就照它回；
     - 读章顺手写摘要那一下（不带工具）回一句摘要，不记。
     """
     from anthropic import AsyncAnthropic
@@ -118,6 +118,8 @@ def _claude(requests: list[dict[str, Any]], name: str = CLAUDE, *, turns: list[s
         if headers is not None:
             headers.append({key.lower(): value for key, value in request.headers.items() if key.lower() != "x-api-key"})
         refused = reject(body) if reject is not None else None
+        if isinstance(refused, tuple):  # (状态码, 错误体)：回别的状态码（同 test_gemini_protocol._fake_gemini）
+            return httpx2.Response(refused[0], json=refused[1])
         if refused is not None:
             return httpx2.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": refused}})
         chunks = turns or [_answer(name, f"第 {len(requests)} 次回答", usage)]

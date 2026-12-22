@@ -515,6 +515,15 @@ function BookOnShelf({
               {book.backup}
             </div>
           )}
+          {/*
+            最近一次没备成（BACKUP2 第 5 条，`bookshelf.ts` 的 `backupFailureLine`）：另起一行、警示色，超宽截断、悬停看全（`title`）。
+            只是这一行字，不弹框、不拦打开；下一次备成就没了。
+          */}
+          {book.backupFailure !== null && (
+            <div data-book-backup-failure="" title={book.backupFailure} className="mt-0.5 truncate text-[12px] text-(color:--c-9a5a00)">
+              {book.backupFailure}
+            </div>
+          )}
         </div>
       </button>
     </div>

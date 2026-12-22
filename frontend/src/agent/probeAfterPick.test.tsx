@@ -83,11 +83,12 @@ function twoProfiles(options: { failAgentWrite?: boolean } = {}) {
         return json(200, { saved: true });
       }
       if (url.includes("/agent/threads/")) return json(404, { detail: "Not Found" });
-      if (url.includes("/agent/chat")) {
+      if (url.includes("/agent/model-status")) {
+        // 探模型配没配（BACKUP2：只读的 GET；~~空请求体的 POST /agent/chat~~）。
         probes.push(state.model ?? "(none)");
         if (state.model === null) return json(503, { error: "model_not_configured", detail: NOT_CONFIGURED });
         if (!usable(state.model)) return json(503, { error: "model_unavailable", detail: OFF_REASON });
-        return json(400, { detail: "request body must be non-empty JSON" });
+        return json(200, { configured: true });
       }
       throw new Error(`没有预料到的请求：${method} ${url}`);
     }),

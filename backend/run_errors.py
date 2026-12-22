@@ -21,6 +21,14 @@ PROVIDER_AUTH = "provider_auth"
 PROVIDER_NOT_FOUND = "provider_not_found"
 PROVIDER_RATE_LIMIT = "provider_rate_limit"
 PROVIDER_UNAVAILABLE = "provider_unavailable"
+# AITRUST 第 5 条（作者 12-22「全部修改。」）：~~余额不足、内容被拦、模型名写错（回 400 的那几家）都落到「请求失败，请重试。」~~、~~`insufficient_quota` 说成「稍后重试」~~、
+# ~~步数到顶是库的英文原话~~。各家怎么报见 `worker-out/aitrust/provider-errors.md`（官方文档出处）。
+PROVIDER_BILLING = "provider_billing"
+PROVIDER_CONTENT_BLOCKED = "provider_content_blocked"
+STEP_LIMIT = "step_limit"
+# 一轮最多向模型发几次请求（`agent.dispatch` 的 `usage_limits`）：~~pydantic-ai 的默认 50~~，显式设 100。到顶照实说，已经提出的提议、读过的东西都留着
+# （这一轮照「失败」存下来，`agent` 的 `persist_round(..., ended="failed")`），发「继续」接着做。
+STEP_LIMIT_REQUESTS = 100
 # 对话本身太长（单 33 第二步「太长失败那句话」）：一轮因为太长失败、而重发的历史是那一次请求的大头（`agent` 判，`THREAD_CAUSE_SHARE`；
 # `run_error_code` 认不出它，是 `agent.refine_code` 把 `CONTEXT_TOO_LONG` 换成它）。不叫作者缩小范围——缩小范围没用，下一句照样失败；给「压缩」
 # 「＋ 新对话」（前端那两颗按钮）。后端已经在后台开压，前端等它压完把这一句重发一次（流程在 `contracts/long-chat-2.json` 的 tooLong）。
@@ -32,7 +40,11 @@ RUN_ERROR_SENTENCES: dict[str, str] = {
     PROVIDER_AUTH: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「设置 · 模型」中检查。",
     # 404 单独一类（CONTROL 10-21 定）：不并进密钥那一句——密钥对、模型名错了的，照那一句去换密钥是白忙。
     PROVIDER_NOT_FOUND: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「设置 · 模型」中检查。",
-    PROVIDER_RATE_LIMIT: "请求过于频繁或额度已用完，请稍后重试。",
+    # ~~「或额度已用完」~~：额度用完另是一类（`PROVIDER_BILLING`），稍后重试也没用。
+    PROVIDER_RATE_LIMIT: "请求过于频繁，请稍后重试。",
+    PROVIDER_BILLING: "服务商账户余额不足或额度已用完。请充值，或在「设置 · 模型」中换用其他服务商。",
+    PROVIDER_CONTENT_BLOCKED: "服务商的内容审核拦截了本次请求。请修改相关内容后重试，或换用其他模型。",
+    STEP_LIMIT: f"本轮已达到 {STEP_LIMIT_REQUESTS} 步上限，已停止。已提出的修改保留在提议列表中，发送「继续」可以接着做。",
     PROVIDER_UNAVAILABLE: "服务暂时无法响应，请稍后重试。",
     # 第二步时另放在 ~~`LONG_CHAT_SENTENCES`~~、只写在 long-chat-2.json，为的是不让前端那张逐字比的表先红；CONTROL 11-11：前后端一起合，挪进这一张。
     THREAD_TOO_LONG: "对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。",
@@ -51,6 +63,34 @@ CONTEXT_TOO_LONG_TEXTS: tuple[str, ...] = (
     "context length", "context_length", "maximum context", "context window", "too many tokens", "prompt is too long",
     "input is too long", "exceeds the maximum number of tokens", "token count exceeds", "reduce the length",
 )
+
+
+# 余额不足 / 额度用完 / 欠费（小写比；状态码 402 另认）：OpenAI 429 `insufficient_quota`、`credit_balance_exhausted`、`*_spend_limit_exceeded`、
+# `usage_limit_exceeded`；Anthropic 402 `billing_error`、余额 400「credit balance is too low」、额度上限 `enforced_spend_limit_reached`、自设上限
+# 「reached your specified api usage limits」；Gemini 402 `payment_required`、「prepay credit balance is depleted」、日额度 `quota_exceeded`；
+# DeepSeek 402「Insufficient Balance」；通义 `Arrearage`「account is in good standing」、`AllocationQuota.FreeTierOnly`「free tier of the model has been exhausted」。
+BILLING_TEXTS: tuple[str, ...] = (
+    "insufficient_quota", "credit_balance_exhausted", "spend_limit_exceeded", "spend_limit_reached", "usage_limit_exceeded",
+    "billing_error", "credit balance is too low", "reached your specified api usage limits", "reached your api usage limits",
+    "payment_required", "credit balance is depleted", "quota_exceeded", "insufficient balance", "arrearage",
+    "account is in good standing", "freetieronly", "free tier of the model has been exhausted", "exceeded your current quota",
+)
+# 通义的 `Throttling.AllocationQuota/insufficient_quota` 是每分钟 token 数限流（文档：「每秒钟或每分钟消耗Token数（TPS/TPM）触发限流」），不是欠费：
+# 带「throttling」的先认成请求太频繁。
+RATE_LIMIT_TEXTS: tuple[str, ...] = ("throttling", "rate_limit_exceeded", "rate limit reached", "too_many_requests", "limit_requests")
+# 请求被服务商的内容审核拦下：DeepSeek 400「Content Exists Risk」；通义 400 `DataInspectionFailed`「inappropriate content」；Gemini
+# `promptFeedback.blockReason`、`content_blocked`；OpenAI Responses 的 `invalid_prompt` 不认（也可能是输入格式错）。流里 `content_filter` 而且一个字都没有，
+# pydantic-ai 抛 `ContentFilterError`，同一类。
+CONTENT_BLOCKED_TEXTS: tuple[str, ...] = (
+    "content exists risk", "datainspectionfailed", "data_inspection_failed", "inappropriate content", "content_blocked",
+    "prohibited_content", "blockreason",
+)
+# 模型名写错、却回 400 的那几家（404 本来就认）：DeepSeek 400「Model Not Exist」（官方错误码表没写这句，实测回包）、通义 400 `InvalidParameter`
+# 「Model not exist.」、`model_not_found` / 「Model can not be found.」、OpenAI 兼容中转常见的「model ... does not exist」「invalid model」。
+MODEL_NOT_FOUND_TEXTS: tuple[str, ...] = (
+    "model not exist", "model_not_found", "model not found", "model can not be found", "invalid model", "unknown model", "no such model",
+)
+_MODEL_DOES_NOT_EXIST = ("model", "does not exist")
 
 
 def _chain(error: BaseException) -> list[BaseException]:
@@ -81,15 +121,34 @@ def run_error_code(error: BaseException) -> str | None:
     先后有讲究：空回、超长先认（中转常把超长报成 400、500，甚至流里的一条错误），再按状态码（401 / 403、404、429、5xx），最后是连不上、超时那一类
     （`ModelAPIError` 没有状态码的那种：连不上服务商、读超时、流里一条错误对象）。
     """
-    from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
+    from pydantic_ai.exceptions import (
+        ContentFilterError,
+        ModelAPIError,
+        ModelHTTPError,
+        UnexpectedModelBehavior,
+        UsageLimitExceeded,
+    )
 
     chain = _chain(error)
+    # 步数到顶（`STEP_LIMIT_REQUESTS`）：pydantic-ai 抛 `UsageLimitExceeded`「would exceed the request_limit」。token 上限那几种不设，不会撞上。
+    if any(isinstance(one, UsageLimitExceeded) and "request_limit" in _text(one) for one in chain):
+        return STEP_LIMIT
+    if any(isinstance(one, ContentFilterError) for one in chain):
+        return PROVIDER_CONTENT_BLOCKED
     if any(isinstance(one, UnexpectedModelBehavior) and EMPTY_REPLY_TEXT in _text(one) for one in chain):
         return EMPTY_REPLY
     text = " ".join(_text(one) for one in chain)
     if any(phrase in text for phrase in CONTEXT_TOO_LONG_TEXTS):
         return CONTEXT_TOO_LONG
     status = next((one.status_code for one in chain if isinstance(one, ModelHTTPError)), None)
+    if status is not None and any(phrase in text for phrase in RATE_LIMIT_TEXTS):
+        return PROVIDER_RATE_LIMIT
+    if status == 402 or (status is not None and any(phrase in text for phrase in BILLING_TEXTS)):
+        return PROVIDER_BILLING
+    if status is not None and any(phrase in text for phrase in CONTENT_BLOCKED_TEXTS):
+        return PROVIDER_CONTENT_BLOCKED
+    if status == 400 and (any(phrase in text for phrase in MODEL_NOT_FOUND_TEXTS) or all(word in text for word in _MODEL_DOES_NOT_EXIST)):
+        return PROVIDER_NOT_FOUND
     if status == 413:
         return CONTEXT_TOO_LONG
     if status in (401, 403):

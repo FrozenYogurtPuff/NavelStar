@@ -298,15 +298,24 @@ def start_writing(package: str | Path, thread_id: str, handoff_id: str, version:
         return _view(_row(conn, thread_id, handoff_id))
 
 
-def finish_writing(package: str | Path, handoff_id: str, item_id: str) -> None:
-    """写成了：记成提议的那一条（`proposal_item_id`）。没加入提议列表的那一份正文（有的话）跟着清空——清空只剩这一处（作者 10-28 起放弃不清）。"""
+def finish_writing(package: str | Path, handoff_id: str, item_id: str, cut: str | None = None) -> None:
+    """写成了：记成提议的那一条（`proposal_item_id`）。没加入提议列表的那一份正文（有的话）跟着清空——清空只剩这一处（作者 10-28 起放弃不清）。
+
+    `cut`：写回来的正文没写完（AITRUST 第 2 条，`writer.CUT_SENTENCES` 的键），记在 `prose_cut`；写完了是 `None`。"""
     try:
         with closed_after(_connect(package)) as conn:
-            conn.execute("UPDATE handoff SET status=?, proposal_item_id=?, last_error=NULL, unrecorded_prose=NULL, updated_at=? "
-                         "WHERE id=? AND status=?", (WRITTEN, item_id, _now(), handoff_id, WRITING))
+            conn.execute("UPDATE handoff SET status=?, proposal_item_id=?, last_error=NULL, unrecorded_prose=NULL, prose_cut=?, updated_at=? "
+                         "WHERE id=? AND status=?", (WRITTEN, item_id, cut, _now(), handoff_id, WRITING))
             conn.commit()
     finally:
         _release(package, handoff_id)
+
+
+def prose_cut_of(package: str | Path, item_id: str) -> str | None:
+    """这一条提议是不是交接写回来、没写完的那一段（`prose_cut`）；不是交接写的、写完了的是 `None`。只读。"""
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT prose_cut FROM handoff WHERE proposal_item_id=? AND prose_cut IS NOT NULL LIMIT 1", (item_id,)).fetchone()
+    return None if row is None else str(row[0])
 
 
 def back_to_pending(package: str | Path, handoff_id: str, message: str, prose: str | None = None) -> None:

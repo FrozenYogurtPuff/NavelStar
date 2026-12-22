@@ -33,7 +33,7 @@ from . import cards as _cards  # noqa: F401  (imported for registrations)
 from . import (
     writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
 )
-from .events import Broadcaster
+from .events import Broadcaster, on_server_exit
 from .history import ensure_session_snapshot
 from .mcp_server import install as install_mcp
 from .organizer import OrganizerSupervisor
@@ -120,8 +120,11 @@ async def history_write_guard(request: Request) -> None:
                 )
             # 写作中每小时自动存一份（单 31 第一步 ④，`autosave`）：只看一眼时间，要存就另起线程等这一笔写完再存，不挡这一笔。
             autosave.after_write(package)
-            # 每小时备份到作者指定的另一个文件夹（`auto_backup`）：同一处、同一个口径，这里只看内存，读设置、打包都在它自己的线程里。
-            auto_backup.after_write(package)
+            # 备份到作者指定的另一个文件夹（`auto_backup`，BACKUP2）：~~这里看间隔、起线程~~——采纳、`/mcp` 不经过这里。改成后台按内容比对
+            # （`auto_backup.Watcher`）；这里只记一下「刚改过」，停笔 10 分钟从这一刻算。经 `?package=` 写的别的书也从这里开始看着。
+            backups = getattr(request.app.state, "backups", None)
+            if backups is not None:
+                backups.touch(package)
 
 
 def package_param_allowed(value: str, current: Path | None) -> bool:
@@ -219,6 +222,12 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
         app.state.default_package = startup_package()
     # 后台整理器（`organizer.py`）跟着开着的那本书起停：开书起、换书换、关程序停。没指定索引模型时它什么都不读、不写。
     supervising = asyncio.create_task(app.state.organizer.run(lambda: app.state.default_package), name="organizer-supervisor")
+    # 自动备份（`auto_backup.Watcher`，BACKUP2）：一起来先看一眼（上次没备到就断了的，打开就补），之后每 30 秒看一眼开着的那本书。
+    # 关程序：uvicorn 一说要退出（`events.on_server_exit`，挂在 `on_tick` 上，便携版启动器、终端 Ctrl+C、--reload 重载三条路都经过它）就开始补，
+    # 下面收尾时最多等 `EXIT_WAIT_SECONDS`；不经过 uvicorn 的（`TestClient`）在收尾时才开始补。
+    backups: auto_backup.Watcher = app.state.backups
+    watching = asyncio.create_task(backups.run(lambda: app.state.default_package), name="backup-watcher")
+    on_server_exit(backups.start_flush)
     # 路由、模型都装好了，开始接请求之前：启动时那一批冻住（`freeze_startup_heap`）。
     freeze_startup_heap()
     try:
@@ -227,8 +236,12 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
             yield
     finally:
         supervising.cancel()
+        watching.cancel()
         with suppress(asyncio.CancelledError):
             await supervising
+        with suppress(asyncio.CancelledError):
+            await watching
+        await asyncio.to_thread(backups.finish_flush, auto_backup.EXIT_WAIT_SECONDS)
 
 
 # 同源出界面时，从 /api/... 进来的请求在 scope 里带这一格：接口没有这条路就回 404，不回落 index.html。
@@ -321,6 +334,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     app.state.organizer = OrganizerSupervisor()
     # 后台 → 页面的推送（`events.py`，设计 docs/ai-decide/design-mcp.md 第四节）：外面的 AI 工具经 MCP 改了、提了，开着的页面经 `GET /events` 知道。
     app.state.events = Broadcaster()
+    # 自动备份看着哪几本书、该不该备（`auto_backup.Watcher`）：跟着 lifespan 起停。
+    app.state.backups = auto_backup.Watcher()
 
     @app.middleware("http")
     async def add_package_generation_header(request: Request, call_next: Any) -> Response:

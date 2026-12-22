@@ -132,8 +132,8 @@ zsh tools/control/local-release.zsh publish <目录> <提交>   # 推送 main，
 只想拼包、不发布的话：
 
 ```bash
-python packaging/build.py --target windows-x64              # 或 macos-arm64 / macos-x64 / all
-python packaging/smoke.py dist/NavelStar-<平台>-<版本>.zip   # 冒烟测试只能测本机这个平台的包
+python packaging/build.py --target windows-x64 --test-signing   # 或 macos-arm64 / macos-x64 / all；测试签名，只供自己试
+python packaging/smoke.py dist/NavelStar-<平台>-<版本>.zip       # 冒烟测试只能测本机这个平台的包
 ```
 
 拼好的包在 `dist/`，中间文件在 `build/`，都不进仓库。版本号是「提交日期-提交号前几位」。

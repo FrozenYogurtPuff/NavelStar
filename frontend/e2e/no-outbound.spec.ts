@@ -17,7 +17,7 @@ import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
  * 然后断言：每一个请求的主机都是这套世界自己的 vite 或 uvicorn 那两个端口之一。
  *
  * **下界**：一个请求都没记到的话，「没有外发」对空集合成立。所以先断言记到的请求里真有页面本身、
- * `/settings/model`、探模型那一次 `/agent/chat`、以及索引层那一节的 `/organizer/status`——四样都是这一路上一定会发
+ * `/settings/model`、探模型那一次 `/agent/model-status`（BACKUP2；~~空的 POST `/agent/chat`~~）、以及索引层那一节的 `/organizer/status`——四样都是这一路上一定会发
  * 的，少一样就是记录器没接上，而不是「没有外发」。（~~`/search/index`~~：向量检索那一节第 2f 步删了，作者 10-26 定删掉嵌入模型。）
  *
  * `data:` / `blob:` 不是网络请求（内容就在地址里 / 就在这一页的内存里），不算外发，也不参与判定。
@@ -69,7 +69,7 @@ test("没配模型的整机：从打开到稳定，页面发出去的每一个�
 
   // —— 下界：记录器真的接上了。——
   expect(seen.some(({ kind }) => kind === "document")).toBe(true);
-  for (const path of ["/api/settings/model", "/api/agent/chat", "/api/organizer/status"]) {
+  for (const path of ["/api/settings/model", "/api/agent/model-status", "/api/organizer/status"]) {
     expect(seen.map(({ url }) => new URL(url).pathname), `这一路上一定会发 ${path}`).toContain(path);
   }
 
