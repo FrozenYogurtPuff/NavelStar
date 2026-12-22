@@ -1159,7 +1159,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     carried.current = state;
     setCarryTick((tick) => tick + 1);
   };
-  useEffect(() => {
+  // 画之前就摆好（`useLayoutEffect`，~~`useEffect`~~）：树已经画回来、撤回栈还空着的那一拍里按 ⌘Z 会落空（12-23 门槛偶发红过一次）。
+  useLayoutEffect(() => {
     if (carried.current === null) return;
     setUndo(carried.current);
     carried.current = null;
@@ -1615,8 +1616,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       say(actionFailedLine(which, back.failure));
       return;
     }
+    // 重读之前就记下要摆回去的那一叠：换格那一拍（`workGeneration` 加一）树和撤回栈一起回来。~~重读完了才记~~：中间作者紧跟着按的那一下 ⌘Z 落空。
+    // 没换格（重读没成）才在后面补摆；已经摆过的不再摆一次——作者可能又撤了一步，再摆就把那一步放回来了。
+    carried.current = keep;
     await session.reloadWork();
-    carryUndo(keep);
+    if (carried.current !== null) carryUndo(keep);
     say(`已撤回删除 ${step.label}。`);
   };
 
