@@ -217,6 +217,7 @@ import type { LiveLayer } from "./liveShadow";
 import type { SettingsCategoryId, SettingsLanding } from "./settings/panel";
 // ~~`currentLiveModeEnabled` / `useCollabSettingsQuiet`（`./settings/collabStore`）~~：live mode 的开关 10-15 拿掉了，会话不再读那一份设置。
 import {
+  LIVE_RANK_UNKNOWN,
   liveAllHandled,
   liveCursor,
   liveCursorStatus,
@@ -11313,8 +11314,9 @@ function SessionState({
         */
         /*
           名次从 `liveCardsRef` 里取——面板报落点那一遍已经带上来了。
-          **取不到就摆队尾**（`Number.MAX_SAFE_INTEGER`）：作者点的是清单上的一条，面板
-          必然报过它；真取不到说明它压根不在那一份次序里，那就不该插到别人前面去。
+          **取不到就先摆队尾**（`LIVE_RANK_UNKNOWN`）。~~作者点的是清单上的一条，面板必然报过它；真取不到说明它压根不在那一份次序里~~：
+          开页、换对话之后马上点，卡画出来了、面板还没报（那份目录刚清空），这时就取不到。面板报上来以后由重算补上名次、挪回原位
+          （`liveMode.ts` 的 `fillRanks`）。
         */
         /*
           **live 开着时，点一张卡就等于进入预览**（作者 2026-09-22：「当点击卡片时应该再次自动
@@ -11334,7 +11336,7 @@ function SessionState({
           kind: "picked",
           itemId: target.itemId,
           target: shotOf(target),
-          rank: liveCardsRef.current.get(target.itemId)?.rank ?? Number.MAX_SAFE_INTEGER,
+          rank: liveCardsRef.current.get(target.itemId)?.rank ?? LIVE_RANK_UNKNOWN,
           now: Date.now(),
         });
       },

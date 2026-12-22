@@ -80,6 +80,36 @@ test("a · 卡摊着：刷新后点侧栏第一张待处理的卡卡头 ↗（~~
   await deckWithin500ms(page, "1/3");
 });
 
+/*
+  卡画出来了、这条对话的提议清单还没读回来就点第一张卡的 ↗：那一刻会话还不知道它排第几，先摆在队尾；清单读回来以后它得挪回第 1 处。
+  ~~留在队尾，胶囊写 3/3、列表里排最后~~（上面 a 在门槛里偶发红过两次就是这个，12-23 查清）。这里把读清单那一趟扣住，次次都走到。
+*/
+test("a2 · 提议清单还没读回来就点第一张卡的 ↗：读回来以后停在 1/3，列表第一行亮着", async ({ page, world }) => {
+  await proposeTextRounds(world, { threadId: "e2e-first-a2", chapterId: "c3", rounds: [[A], [B], [C]] });
+  await page.goto("/");
+  await expect(previewJumps(await openConversation(page), HEAD)).toHaveCount(3, { timeout: 30_000 });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let holding = 0;
+  await page.route(/\/change-sets\?threadId=e2e-first-a2/, async (route) => {
+    holding += 1;
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  const sidebar = await openConversation(page);
+  await expect(previewJumps(sidebar, HEAD)).toHaveCount(3, { timeout: 30_000 });
+  await previewJumps(sidebar, HEAD).first().click();
+  await expect(page.getByRole("group", { name: "审阅提议导航" })).toBeVisible();
+  expect(holding, "清单早就读回来了——不是「还没读回来就点」这一种").toBeGreaterThan(0);
+  await expect(page.locator("[data-live-count]")).not.toHaveText("1/3");
+  release();
+  await expect(page.locator("[data-live-count]")).toHaveText("1/3");
+  await expect(page.locator("[data-live-queue-row]").first()).toHaveAttribute("aria-current", /.+/);
+});
+
 test("b · 卡摊着：刷新后点胶囊条上的「进入审阅提议」", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {

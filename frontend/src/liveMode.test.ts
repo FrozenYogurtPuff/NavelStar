@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  LIVE_RANK_UNKNOWN,
   liveAllHandled,
   liveCursor,
   liveCursorStatus,
@@ -1368,6 +1369,47 @@ describe("live mode · 队列重算（作者 2026-10-12）", () => {
       { kind: "picked", itemId: "d", target: { where: "d" }, rank: RANK.d, now: t0 + 850 },
     ]);
   const twoRoundFacts = () => [fact("a", "r1", "adopted"), fact("b", "r1"), fact("c", "r2", "adopted"), fact("d", "r2")];
+
+  /*
+    开页后马上点第一张卡的 ↗：那一刻面板还没报上来，会话给不出名次（12-23，`live-capsule-first-entry.spec.ts` 的 a2 是同一件事的真浏览器版）。
+    变异点：`recount` 不补名次（`fillRanks` 拿掉）→ 队列是 b、c、a，写「3/3」；补了名次不跟光标 → 光标落到别的那一条上。
+  */
+  it("点的那一条进队时还不知道名次、别的都报上来了：知道以后挪回它该在的位置，光标跟着它", () => {
+    const early = drive([
+      ...opened,
+      { kind: "picked", itemId: "a", target: { where: "a" }, rank: LIVE_RANK_UNKNOWN, now: t0 + 10 },
+      {
+        kind: "restored",
+        items: ["b", "c"].map((itemId) => ({ itemId, target: { where: itemId }, derivedFrom: null, rank: RANK[itemId], outcome: null })),
+        now: t0 + 20,
+      },
+    ]).state;
+    expect(ids(early)).toEqual(["b", "c", "a"]);
+
+    const { state, effects } = drive([recount([fact("a", "r1"), fact("b", "r1"), fact("c", "r1")], "r1", t0 + 30)], early);
+    expect(ids(state)).toEqual(["a", "b", "c"]);
+    expect(liveCursor(state)?.itemId).toBe("a");
+    expect(livePosition(state)?.at).toBe(1);
+    // 只是挪回原位，不是又跳一次。
+    expect(revealed(effects)).toEqual([]);
+    // 名次一样的事实再来一遍：原样返回，不重画。
+    expect(drive([recount([fact("a", "r1"), fact("b", "r1"), fact("c", "r1")], "r1", t0 + 40)], state).state).toBe(state);
+  });
+
+  it("光标停在别的那一条上时补名次：光标还在那一条上；重算带来的事实里没有它，就还排在队尾", () => {
+    const early = drive([
+      ...opened,
+      { kind: "picked", itemId: "b", target: { where: "b" }, rank: LIVE_RANK_UNKNOWN, now: t0 + 10 },
+      at("a", t0 + 20),
+      at("c", t0 + 30),
+      { kind: "picked", itemId: "c", target: { where: "c" }, rank: RANK.c, now: t0 + 40 },
+    ]).state;
+    expect(ids(early)).toEqual(["a", "c", "b"]);
+    expect(ids(drive([recount([fact("a", "r1"), fact("c", "r1")], "r1", t0 + 50)], early).state)).toEqual(["a", "c", "b"]);
+    const { state } = drive([recount([fact("a", "r1"), fact("b", "r1"), fact("c", "r1")], "r1", t0 + 60)], early);
+    expect(ids(state)).toEqual(["a", "b", "c"]);
+    expect(liveCursor(state)?.itemId).toBe("c");
+  });
 
   it("两轮：第 1 轮 a（已采纳）、b（待处理），第 2 轮 c（已采纳）、d（待处理）→ 队列是 b、c、d（a 拿掉），M = 3；光标跟着 d、「第 3 处」", () => {
     const before = twoRounds().state;
