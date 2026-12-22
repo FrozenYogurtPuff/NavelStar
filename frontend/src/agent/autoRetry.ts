@@ -45,7 +45,8 @@ export function parseAutoRetryNote(value: unknown): AutoRetryNote | null {
 /** 括号里那半句（为什么失败）：会重试的只有这两类（合同 `when`）；认不出的不编，退到「服务商出错」。 */
 const SHORT_REASONS: Readonly<Record<string, string>> = {
   provider_unavailable: "服务商暂时不可用",
-  provider_rate_limit: "请求太频繁或额度已用完",
+  // ~~「或额度已用完」~~：额度用完不自动重试（AITRUST 第 5 条，后端另认成 `provider_billing`）。
+  provider_rate_limit: "请求太频繁",
 };
 export const autoRetryReason = (code: string): string => SHORT_REASONS[code] ?? "服务商出错";
 

@@ -190,6 +190,7 @@ from .run_errors import (
     CONTEXT_TOO_LONG,
     EMPTY_REPLY,
     RUN_ERROR_SENTENCES,
+    STEP_LIMIT_REQUESTS,
     THREAD_CAUSE_SHARE,
     THREAD_TOO_LONG,
     run_error_code,
@@ -4942,6 +4943,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
             # `test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked`）。
             # 可能交给正文模型写的那一轮：多挂一个 `write_prose`，挂上交接单的那一步由本地替对话模型发出（`_handoff_writing_model`）；别的轮两样都没有。
             # 调试页要的「真发出去的那一份」在最里面那一层记（`request_record.recording_model`）：交接单那一层本地交回的那一步不经过它。
+            from pydantic_ai.usage import UsageLimits
+
             recorded = recording_model(model, deps)
             response = await adapter.dispatch_request(
                 filtered_request, agent=_get_agent(),
@@ -4950,6 +4953,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                 instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
                 model_settings=model_settings, run_id=round_id,
                 toolsets=[_approval_toolset()] if writes else None,
+                # 一轮最多向模型发几次请求（AITRUST 第 5 条）：~~库的默认 50~~，显式 100；到顶照实说（`run_errors.STEP_LIMIT`），这一轮照「失败」存下来，发「继续」接着做。
+                usage_limits=UsageLimits(request_limit=STEP_LIMIT_REQUESTS),
             )
     except BaseException:
         settle_approval()

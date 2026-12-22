@@ -51,7 +51,7 @@ describe("那一行的字", () => {
   it("重试中、重试过；正文模型那一次带「正文模型」；认不出的类说「服务商出错」", () => {
     expect(autoRetryingLine({ code: "provider_unavailable", source: "chat" })).toBe("请求失败（服务商暂时不可用），正在自动重试…");
     expect(autoRetriedLine({ code: "provider_unavailable", source: "chat" })).toBe("第一次请求失败（服务商暂时不可用），已自动重试");
-    expect(autoRetryingLine({ code: "provider_rate_limit", source: "writer" })).toBe("正文模型请求失败（请求太频繁或额度已用完），正在自动重试…");
+    expect(autoRetryingLine({ code: "provider_rate_limit", source: "writer" })).toBe("正文模型请求失败（请求太频繁），正在自动重试…");
     expect(autoRetriedLine({ code: "something_new" })).toBe("第一次请求失败（服务商出错），已自动重试");
   });
 });
