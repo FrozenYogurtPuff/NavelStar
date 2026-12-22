@@ -80,6 +80,7 @@ import { RelationValueInline } from "./RelationValueInline";
 import {
   CARD_SORT_KEY,
   CardCategoryControl,
+  defaultConcept,
   CardList,
   cardStripItems,
   categoryStripItems,
@@ -1736,7 +1737,9 @@ function WorldWorkbench() {
   useRestorePageScroll(`world-${session.worldPane}`);
   // `.find() ?? [0]` is undefined once the last card is gone — reachable by
   // deleting them all, and the state a package with no cards in it starts in.
-  const concept: Concept | undefined = currentWork.concepts.find((item) => item.id === session.conceptId) ?? currentWork.concepts[0];
+  // 没选过（`conceptId` 是 `null`，或指着的那张已经没了）：此刻已经登场的第一张，一张都没登场才落第一张（UIPOLISH 7，`defaultConcept`）。~~`?? concepts[0]`~~。
+  const concept: Concept | undefined =
+    currentWork.concepts.find((item) => item.id === session.conceptId) ?? defaultConcept(currentWork, session.worldTimeId);
   const material: Material | undefined = currentWork.materials.find((item) => item.id === session.materialId) ?? currentWork.materials[0];
   /*
     单编开着没有，记在这个标签里（作者 11-15 批的标签页：「每个标签记着自己的样子」）。记的是「开着单编」，**不是哪一篇**：单编里在清单点另一份开的是一个新

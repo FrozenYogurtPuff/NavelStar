@@ -615,17 +615,6 @@ export function TensedEditor({
         onView={onView}
         lockCardId={id}
       />
-      {/* 这张卡在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆这张卡的历史，从那里「只拿回这一版」。 */}
-      <div className="-mt-1 mb-2 flex justify-end">
-        <button
-          type="button"
-          data-card-history={id}
-          onClick={() => requestItemHistory(kind, id)}
-          className="text-[12px] text-(color:--c-8b5716) underline-offset-2 hover:underline"
-        >
-          {CARD_HISTORY}
-        </button>
-      </div>
 
       {/* The name and the stretch it exists for read as one statement — 「沈砚，
           自始至终」 — so they share a line. The row is built here rather than
@@ -642,6 +631,19 @@ export function TensedEditor({
         <div className="group/head flex min-w-0 flex-1 items-start gap-2">
           <div className="min-w-0 flex-1">{heading}</div>
           <LockToggle target={{ kind: "card", id }} reveal="group-hover/head:opacity-60" className="mt-1" />
+          {/*
+            这张卡在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆这张卡的历史，从那里「只拿回这一版」。
+            摆在标题这一行、贴着这一行的底（同右边登场 / 退场那一格 `items-end`，读起来挨着标题本身）（通读清单 12-22 之后的小项，单子 UIPOLISH 7）。
+            ~~上面那块时间轨的框底下另起一行、靠右（`-mt-1 mb-2 flex justify-end`）~~：贴着那块框的下边，像是那块框的一部分。
+          */}
+          <button
+            type="button"
+            data-card-history={id}
+            onClick={() => requestItemHistory(kind, id)}
+            className="mb-1 shrink-0 self-end whitespace-nowrap text-[12px] leading-5 text-(color:--c-8b5716) underline-offset-2 hover:underline"
+          >
+            {CARD_HISTORY}
+          </button>
         </div>
 
         {/* On stage before what it says: the range decides whether there is
