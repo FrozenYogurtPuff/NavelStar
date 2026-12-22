@@ -1404,20 +1404,23 @@ def _version_clip(value: Any) -> tuple[Any, bool]:
     return value, False
 
 
-def _version_content(work: dict[str, Any], item: dict[str, Any], views: dict[str, VersionView]) -> dict[str, Any]:
+def _version_content(work: dict[str, Any], item: dict[str, Any], views: dict[str, VersionView], *, clip: bool = True) -> dict[str, Any]:
     """一版的内容：正文类是 `new_text`，加上和书里比改了什么（`changes`，`agent_tools.version_text_changes`：书里那几段、这一版单独落到书里
     以后那几段，书里的段号；`views` 是 `family_text_views` 还原的各版记下那一刻的样子；已采纳的已经在书里了，只说一句）；别的类是提议里
-    作者看得懂的那几格（`fields`）。"""
+    作者看得懂的那几格（`fields`）。
+
+    `clip=False`：一个字不截（全自动模式的简报，`auto_step.proposal_contents`：新写的正文给全文，放不放得下由那边按总量定）。"""
     payload = item["payload"] if isinstance(item.get("payload"), dict) else {}
+    cutter: Callable[[Any], tuple[Any, bool]] = _version_clip if clip else (lambda value: (value, False))
     if str(item["kind"]).startswith("text."):
-        text, cut = _version_clip(str(payload.get("text", "")))
+        text, cut = cutter(str(payload.get("text", "")))
         content: dict[str, Any] = {"new_text": text, **({"truncated": True} if cut else {})}
         if item["status"] == "adopted":
             content["changes"] = {"note": "这一版已经采纳、写进书里了，书里现在的样子用 read_chapter 读"}
         else:
             content["changes"] = version_text_changes(work, item, views.get(str(item["id"])))
         return content
-    fields, cut = _version_clip({key: value for key, value in payload.items() if not _VERSION_HIDDEN_KEYS.search(key)})
+    fields, cut = cutter({key: value for key, value in payload.items() if not _VERSION_HIDDEN_KEYS.search(key)})
     return {"fields": fields, **({"truncated": True} if cut else {})}
 
 
