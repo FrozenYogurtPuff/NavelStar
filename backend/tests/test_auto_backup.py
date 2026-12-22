@@ -248,6 +248,25 @@ def test_adopting_one_proposal_and_nothing_else_is_backed_up(app: FastAPI, clien
         assert conn.execute("SELECT COUNT(*) FROM time_node WHERE id='t0'").fetchone()[0] == 0
 
 
+def test_a_change_to_the_book_by_a_path_that_skips_the_write_guard_is_backed_up(app: FastAPI, client: TestClient, book: Path,
+                                                                                tmp_path: Path, dial: Clock) -> None:
+    """判据（第 1 条「看内容，不看是哪条路写的」）：书里的字不经过任何一条打点的路由就变了（这里直接调存正文那一层，同采纳、MCP、导入
+    这类入口自己写书），协作库一个字没动：后台照样认出来，停 10 分钟备，备份里有它。变异点：指纹只看协作库（采纳那条测试碰巧也动了协作库）。"""
+    from backend.manuscript import save_chapter_text
+
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    _point_at(client, folder)
+    _look(app)
+    dial.now = T0 + 60
+    save_chapter_text(str(book), "c4", "没经过任何路由写进书里的一句。")
+    _look(app)
+    dial.now = T0 + 660
+    _look(app)
+    assert _zips(folder) == {f"巡夜录-{TODAY}.zip": T0 + 660}
+    assert _backed_text(folder, tmp_path) == "没经过任何路由写进书里的一句。"
+
+
 def test_a_turn_from_an_outside_ai_tool_over_mcp_is_backed_up(app: FastAPI, client: TestClient, book: Path, tmp_path: Path,
                                                               dial: Clock) -> None:
     """判据 ③：外面的 AI 工具经 MCP 开一轮、回一句（一笔都不经过 `history_write_guard`），停 10 分钟，备份的协作库里有那一句。"""
@@ -359,19 +378,30 @@ def test_opening_a_book_whose_last_words_were_never_backed_up_backs_them_up_at_o
 def test_closing_through_the_portable_launcher_backs_up_the_last_words(book: Path, tmp_path: Path, dial: Clock,
                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
     """判据 ④（Windows 那条退出路）：便携版启动器在线程里起 uvicorn、关程序是直接立 `should_exit`（`launcher.Service.stop`）。写完马上关：
-    备份里有最后一句；补备份在 uvicorn 一说退出就开始（`events.on_server_exit`），不等到收尾。变异点：只在 lifespan 收尾时补；不补。"""
-    from backend import events
+    `stop()` 一回来备份里就有最后一句（打包故意放慢到 1.5 秒：收尾要等它备完）；补备份在 uvicorn 一说退出就开始（`events.on_server_exit`），
+    早于 lifespan 收尾。变异点：只在 lifespan 收尾时才开始补；收尾不等补备份；不补。"""
     from backend.launcher import Service
 
     monkeypatch.setattr(auto_backup, "TICK_SECONDS", 3600.0)
-    flushed_from: list[str] = []
-    real_flush = auto_backup.Watcher.start_flush
+    order: list[str] = []
+    real_start, real_finish, real_export = auto_backup.Watcher.start_flush, auto_backup.Watcher.finish_flush, auto_backup.export_package
 
-    def noted(self: auto_backup.Watcher) -> None:
-        flushed_from.append("exit-hook" if events._EXITING else "lifespan")
-        real_flush(self)
+    def started(self: auto_backup.Watcher) -> None:
+        order.append("start")
+        real_start(self)
 
-    monkeypatch.setattr(auto_backup.Watcher, "start_flush", noted)
+    def finished(self: auto_backup.Watcher, timeout: float = auto_backup.EXIT_WAIT_SECONDS) -> bool:
+        order.append("finish")
+        return real_finish(self, timeout)
+
+    def slow(*args: Any, **kwargs: Any) -> Path:
+        if order:  # 关程序时那一份：放慢，收尾不等就备不完
+            time.sleep(1.5)
+        return real_export(*args, **kwargs)
+
+    monkeypatch.setattr(auto_backup.Watcher, "start_flush", started)
+    monkeypatch.setattr(auto_backup.Watcher, "finish_flush", finished)
+    monkeypatch.setattr(auto_backup, "export_package", slow)
     folder = tmp_path / "backup"
     folder.mkdir()
     settings.save_backup_root(str(folder))
@@ -392,7 +422,7 @@ def test_closing_through_the_portable_launcher_backs_up_the_last_words(book: Pat
     assert httpx.put(f"{base}/chapters/c4/text", json={"text": "关程序前最后一句。"}, headers=headers, trust_env=False).status_code == 200
     service.stop(timeout=15)
     assert not service.alive()
-    assert flushed_from[:1] == ["exit-hook"]
+    assert order[:2] == ["start", "finish"]
     assert _backed_text(folder, tmp_path) == "关程序前最后一句。"
 
 

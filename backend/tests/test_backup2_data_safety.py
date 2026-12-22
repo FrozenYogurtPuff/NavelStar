@@ -115,6 +115,35 @@ def test_an_upgrade_cut_off_halfway_leaves_the_book_as_it_was_and_the_retry_come
     assert storage.package_schema_version(cut) == CURRENT_SCHEMA_VERSION
 
 
+def test_an_upgrade_from_the_first_version_cut_off_later_leaves_nothing_of_the_earlier_steps(works: Path) -> None:
+    """判据：从第 1 版升（第 2 版那一步建设定卡那几张表），断在后面第 3 版那一步：前面那几步也一起退回——第 1 版的书原样，一张新表都没有。
+    变异点：迁移二用 `executescript`（它先把事务提交掉，第 2 版那几张表留下来、版本号还是 1）。"""
+    book = works / "很旧.navelstar"
+    book.mkdir(parents=True)
+    (book / "derived").mkdir()
+    conn = sqlite3.connect(book / "work.sqlite3")
+    MIGRATIONS[1](conn)
+    conn.execute("INSERT INTO work(id, title, schema_version, revision) VALUES (1, '很旧', 1, 0)")
+    conn.commit()
+    conn.close()
+    storage.make_wal(book / "work.sqlite3")
+    before = _dump(book / "work.sqlite3")
+
+    class Cut(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:  # type: ignore[override]
+            if sql.lstrip().startswith("ALTER TABLE volume ADD COLUMN outline"):
+                raise sqlite3.OperationalError("database or disk is full")
+            return super().execute(sql, *args)
+
+    conn = sqlite3.connect(book / "work.sqlite3", factory=Cut)
+    with pytest.raises(sqlite3.OperationalError):
+        storage._migrate(conn)
+    conn.close()
+    assert _dump(book / "work.sqlite3") == before
+    load_work(book)
+    assert storage.package_schema_version(book) == CURRENT_SCHEMA_VERSION
+
+
 @pytest.mark.parametrize("upto", [10, 13])
 def test_opening_an_old_book_from_several_places_at_once_upgrades_it_once(works: Path, upto: int) -> None:
     """判据：同一本旧书同时打开好几下（两个标签页、两个进程）：没有一下报错（~~`duplicate column`~~），升完的书和单独升的一样。"""
