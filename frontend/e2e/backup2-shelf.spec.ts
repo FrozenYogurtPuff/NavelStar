@@ -76,11 +76,22 @@ test("备份失败书架上照实说；误删后建的同名新书写「还没�
     await cell.getByRole("button", { name: "立即备份" }).click();
     await expect(cell.getByText("已备份 1 本，1 本未备份：《巡夜录》没有写入备份文件夹的权限。", { exact: true })).toBeVisible();
     await closeSettings(page);
-    const line = shelf.getByRole("button", { name: /^巡夜录/ }).locator("[data-book-backup]");
-    await expect(line).toHaveText(/^上次备份：今天 \d{2}:\d{2} · 之后备份失败：没有写入备份文件夹的权限$/);
-    await expect(line).toHaveAttribute("title", (await line.textContent()) ?? "");
+    const book = shelf.getByRole("button", { name: /^巡夜录/ });
+    await expect(book.locator("[data-book-backup]")).toHaveText(/^上次备份：今天 \d{2}:\d{2}$/);
+    const failed = book.locator("[data-book-backup-failure]");
+    await expect(failed).toHaveText("之后备份失败：没有写入备份文件夹的权限");
+    await expect(failed).toHaveAttribute("title", "之后备份失败：没有写入备份文件夹的权限");
+    // 另起一行：封面那么宽，「之后备份失败」这几个字不悬停也看得见（截掉的只是原因的后半截）。
+    const shown = await failed.evaluate((node) => {
+      const range = document.createRange();
+      range.setStart(node.firstChild as Node, 0);
+      range.setEnd(node.firstChild as Node, "之后备份失败".length);
+      return range.getBoundingClientRect().right <= node.getBoundingClientRect().right;
+    });
+    expect(shown).toBe(true);
     await expect(shelf.getByRole("button", { name: /^夜航船/ }).locator("[data-book-backup]")).toHaveText(/^上次备份：今天 \d{2}:\d{2}$/);
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await shoot(page, "1-书架-备份失败那一行.png");
   } finally {
     await chmod(locked, 0o755);
@@ -108,4 +119,5 @@ test("备份失败书架上照实说；误删后建的同名新书写「还没�
   await expect(fresh.locator("[data-book-backup]")).toHaveText(/^上次备份：今天 \d{2}:\d{2}$/);
   // 巡夜录这一次备成了：失败那一句没了。
   await expect(shelf.getByRole("button", { name: /^巡夜录/ }).locator("[data-book-backup]")).toHaveText(/^上次备份：今天 \d{2}:\d{2}$/);
+  await expect(shelf.locator("[data-book-backup-failure]")).toHaveCount(0);
 });

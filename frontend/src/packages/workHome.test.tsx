@@ -600,8 +600,12 @@ describe("书架上「未设置备份文件夹」那一句", () => {
     await backupRootRead(calls);
     const lines = Array.from(document.querySelectorAll<HTMLElement>("[data-book-backup]"));
     expect(lines).toHaveLength(2);
-    for (const line of lines) {
-      expect(line.textContent).toMatch(/^上次备份：.+ · 之后备份失败：备份文件夹所在的磁盘空间不足$/u);
+    for (const line of lines) expect(line.textContent).toMatch(/^上次备份：/u);
+    // 另起一行（书下面那一栏只有封面宽，接在同一行后面会整个被截掉）。
+    const failures = Array.from(document.querySelectorAll<HTMLElement>("[data-book-backup-failure]"));
+    expect(failures).toHaveLength(2);
+    for (const line of failures) {
+      expect(line.textContent).toBe("之后备份失败：备份文件夹所在的磁盘空间不足");
       expect(line.title).toBe(line.textContent);
       expect(line.className).toContain("truncate");
     }
