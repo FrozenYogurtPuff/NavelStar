@@ -516,8 +516,14 @@ describe("全书搜索 · 点一条去哪里", () => {
       true,
     );
 
-    // `chapterId` 是 `hit.id`。拿 `hit.title` 去当 id，屏幕上什么都不会变。
+    // `chapterId` 是 `hit.id`。拿 `hit.title` 去当 id，屏幕上什么都不会变。章名命中落到章首（不带 `find`）。
     expect(session.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
+  });
+
+  it("正文命中：落到那一章里中的那几个字（`find` 是后端给的 `match`，名字两边去空白时是「吉冈 枫」这种原字；FINDWRITE 第 2 节）", () => {
+    const session = roads();
+    expect(jumpToHit(session, hitOf({ kind: "chapter", id: "c3", field: "text", match: "青 绫纸" }))).toBe(true);
+    expect(session.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null, find: "青 绫纸" });
   });
 
   it("章纲：落到大纲页那一章的章纲，不进正文；章名、正文照旧进正文", () => {
@@ -529,7 +535,7 @@ describe("全书搜索 · 点一条去哪里", () => {
     for (const field of ["text", "title"]) {
       const other = roads();
       expect(jumpToHit(other, hitOf({ kind: "chapter", id: "c3", field }))).toBe(true);
-      expect(other.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
+      expect(other.openWritingAt).toHaveBeenCalledWith(expect.objectContaining({ chapterId: "c3", beatId: null }));
       expect(other.openOutlineAt).not.toHaveBeenCalled();
     }
   });
@@ -1000,3 +1006,4 @@ describe("全书搜索 · 停一下再发、输入法、旧结果（EXP-BATCH45 
     expect(box()).toBeInTheDocument();
   });
 });
+

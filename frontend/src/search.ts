@@ -135,7 +135,7 @@ export function searchFailureMessage(failure: WriteFailure): string {
 // `semanticScoreLabel` / `semanticFailureMessage`）~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
 
 /**
- * 一条命中里画得出来、点得过去的那几格：`kind`、`id`、`title`、`field`、`timePointId`、`path`、`excerpt`。
+ * 一条命中里画得出来、点得过去的那几格：`kind`、`id`、`title`、`field`、`timePointId`、`path`、`excerpt`、`match`。
  *
  * ~~关键词命中和语义命中共有的那几格~~：按意思找那一段第 2f 步删了，现在只有关键词命中用它；类型照旧单列，下面那几件事（这一行读出来是什么、
  * 它在列表里的身份、点下去去哪里）只认这几格。
@@ -148,6 +148,8 @@ export type ShownHit = {
   timePointId: string | null;
   path: string;
   excerpt: string;
+  /** 第一处中的那几个字（那一格里的原样）：点过去时拿它在那一格里找、滚过去、亮一下（FINDWRITE 第 2 节）。 */
+  match: string;
   /**
    * `field` 是 `fieldValue`（字段值）时是哪一格字段、它叫什么（EXP-BATCH4 单 21 · B4，be 5374f8a）：`fieldId` 是模板里那一格的 id（改名不变），
    * `fieldName` 是搜的那一刻模板里的名字。别的命中不带这两格。
@@ -365,8 +367,9 @@ export function jumpToHit(session: SearchRoads, hit: ShownHit): boolean {
         session.openOutlineAt({ scope: "chapter", id: hit.id });
         return true;
       }
-      // 落到章，不落到节拍：命中给的是章里某一段字的位置，不是某一个节拍的区间。
-      session.openWritingAt({ chapterId: hit.id, beatId: null });
+      // 落到章，不落到节拍：命中给的是章里某一段字的位置，不是某一个节拍的区间。正文命中落到那几个字（`find`，FINDWRITE 第 2 节：
+      // ~~只跳到那一章的开头~~）；章名命中照旧落到章首。
+      session.openWritingAt(hit.field === "text" ? { chapterId: hit.id, beatId: null, find: hit.match } : { chapterId: hit.id, beatId: null });
       return true;
     case "volume":
       session.openOutlineAt({ scope: "volume", id: hit.id });

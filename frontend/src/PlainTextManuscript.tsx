@@ -2018,8 +2018,49 @@ export function PlainTextManuscript({
     }
     const scroll = scrollRef.current;
     if (scroll === null) return;
+    const editor = editorRef.current;
+    const wanted = writingTarget.find ?? "";
+    const rawText = editor === null ? "" : normalizeEditorText(editor);
+    const at = wanted === "" ? -1 : rawText.indexOf(wanted);
+    if (editor !== null && at >= 0) {
+      /*
+        全书搜索点过来（单子 FINDWRITE 第 2 节，作者 12-22 清单 14「点正文命中，只跳到那一章的开头」）：滚到这一章里第一处，那几个字亮一下
+        （同段落链接那一下的 `ParagraphFlash`），光标放在那几个字后面、焦点进正文（作者接着就能打字）。量不到位置（还没排版）先不记这一号，
+        下一次重画再试（同 `jump`）。滚到哪记在滚动区上（`data-search-jump`，判据读它）。
+      */
+      const end = at + wanted.length;
+      const rect = startRect(editor, scroll, at, rawText.length);
+      if (rect === null) return;
+      /*
+        **等一帧再落、落了才吃掉这一号。** 在正文页点另一章的命中：会话先换到那一章，这一拍画的是**眼前这个标签**这一页（换了章），它的这个 effect 先跑；
+        标签页那一层随后才把这个标签摆回原来那一章、给那一章新开一个标签（`TabsProvider` 的「会话 → 标签」）。当场落的话，眼前这一页吃掉了这一号、清掉，
+        新开的那个标签挂上时已经没有这一号了——作者落在章首（e2e find-write 抓到的）。等一帧：这一页被摆回原章时 cleanup 撤掉这一帧，这一号留给新标签。
+      */
+      const requestId = writingTarget.requestId;
+      const frame = window.requestAnimationFrame(() => {
+        if (!editor.isConnected || handledWritingTargetRef.current === requestId) return;
+        handledWritingTargetRef.current = requestId;
+        scroll.scrollTop = scrollTopToShow(scroll, rect.top, JUMP_TOP);
+        const top = scroll.scrollTop;
+        const caret = rangeBetween(editor, end, end);
+        const nativeSelection = window.getSelection();
+        if (caret !== null && nativeSelection !== null) {
+          editor.focus({ preventScroll: true });
+          nativeSelection.removeAllRanges();
+          nativeSelection.addRange(caret);
+          // 放光标不该挪滚动：浏览器顺手滚了就滚回来（同 `restoreCaret`）。
+          if (scroll.scrollTop !== top) scroll.scrollTop = top;
+        }
+        scroll.dataset.searchJump = `${at}:${end}`;
+        // 号取负的：`jumpFlash` 也给段落链接用，那一路的号从 1 往上数，两路同时闪时 `key` 不撞。
+        setJumpFlash({ requestId: -requestId, rects: selectionLineRects(editor, scroll, at, end) });
+        onWritingTargetHandledRef.current?.();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
     if (writingTarget.beatId === null) {
       scroll.scrollTop = 0;
+      if (wanted !== "") scroll.dataset.searchJump = "start";
       handledWritingTargetRef.current = writingTarget.requestId;
       onWritingTargetHandledRef.current?.();
       return;
@@ -2037,7 +2078,8 @@ export function PlainTextManuscript({
     scroll.scrollTop = scrollTopToShow(scroll, visual.rects[0]?.top ?? 0, 72);
     handledWritingTargetRef.current = writingTarget.requestId;
     onWritingTargetHandledRef.current?.();
-  }, [beatBands, beatVisuals, chapterKey, writingTarget]);
+    // `text`：搜索那一路量不到位置时等下一次重画再试（同 `jump`）。
+  }, [beatBands, beatVisuals, chapterKey, writingTarget, text]);
 
   /**
    * 章内查找点名的那一处（还有底栏引用条、粘贴后放光标，都走 `reveal`）：选中它，需要的话滚到看得见。

@@ -19,6 +19,7 @@ import {
   type ShownHit,
 } from "./search";
 import { LAYER } from "./layers";
+import { landOnHit } from "./searchLanding";
 import { useSearchHotkey } from "./searchHotkey";
 import { useSession } from "./session";
 import { Glyph } from "./ui";
@@ -140,6 +141,8 @@ function SearchPanel() {
     if (stale) return;
     if (jumpToHit(session, hit)) {
       session.setSearchOpen(false);
+      // 落到那一格（FINDWRITE 第 2 节，`searchLanding.ts`）：那一页画出来再找。正文命中由正文那一格自己落（`WritingTarget.find`）。
+      landOnHit(hit);
       return;
     }
     setStranded(true);
