@@ -32,6 +32,7 @@ export const BOOK_ELSEWHERE_ERROR = "book_elsewhere";
  */
 export const ALLOWED_WRITES: readonly { method: "POST" | "PUT" | "PATCH" | "DELETE"; path: string; why: string }[] = [
   { method: "POST", path: "/packages", why: "新建一本书：只建、不选，开着的这本一字不动" },
+  { method: "POST", path: "/packages/restore", why: "从备份恢复：在作品文件夹里另建一本新书、不选它，开着的这本一字不动、不打存档点" },
   {
     method: "POST", path: "/packages/select",
     why: "切到别的书：只换这一页看哪本；后台代次加一，开着这本的那一页下一笔被代次挡下、说「别的地方已经切换了作品」（同别的标签页切书）",

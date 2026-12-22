@@ -8,6 +8,7 @@ import {
   BACKUP_UNSET_ACTION,
   BACKUP_UNSET_ACTION_LABEL,
   BACKUP_UNSET_NOTICE,
+  BACKUP_UNSET_REASON,
   backupUnset,
   BOOK_UNREADABLE,
   bookAccessibleName,
@@ -28,12 +29,15 @@ import {
   rosterEmptySentence,
   SAMPLE_BOOK_LABEL,
   sampleFailureMessage,
+  samePackage,
   WORKS_ROOT_BACK_TO_DATA,
   worksRootGone,
 } from "./library";
 import { DataMigrationPanel } from "./DataMigrationPanel";
 import { MIGRATION_TITLE } from "./migration";
 import { NewPackageDialog, useRoster } from "./PackageRoster";
+import { RestoreDialog } from "./RestoreDialog";
+import { bookMenuLabel, RESTORE_ACTION, restoredNotice } from "./restore";
 
 /**
  * 作品选择主页——一个轻度拟物的书架。
@@ -80,6 +84,10 @@ import { NewPackageDialog, useRoster } from "./PackageRoster";
  * **没设备份文件夹时标题下面一句小字**（SHELFSEARCHBOLD 第 1 条，作者 12-09 批）：「未设置备份文件夹。…」后面一颗「设置」，开的是右上角那同一个设置框，
  * 落在「作品文件夹」那一页、直接滚到「备份文件夹」那一格、光标放进路径框（`landOnBackupRoot`）。这一页另读一次 `GET /settings/backup-root`（同作品文件夹那一读），
  * 关设置框、数据迁移换过数据之后各再读一次——设了，这一句就没了。判断和字在 `bookshelf.ts` 的 `backupUnset`。
+ *
+ * **「从备份恢复…」**（RESTORE，作者 12-22「全部修改。」清单第 21 条）：两处入口开同一个框（`RestoreDialog`）——书架头上「数据迁移」左边一颗（误删的书
+ * 书架上没有卡片了，只有从这里找得回来）；每本书封面右上角「⋯」的菜单里一项（框停在这一本）。没设备份文件夹时两处都灰着，旁边说「未设置备份文件夹」。
+ * 恢复成的是一本新书：恢复完关框、书单重读，新书那张卡滚到眼前、描一圈边，上面一句「已恢复为「…」。」；**不自动打开它**。
  */
 export function WorkHome({
   onOpened,
@@ -100,6 +108,10 @@ export function WorkHome({
   /** 设置框开着没有；`"backup"` 是从「未设置备份文件夹」那一句后面的「设置」开的（落到「备份文件夹」那一格）。 */
   const [settingsOpen, setSettingsOpen] = useState<false | "plain" | "backup">(false);
   const [migrationOpen, setMigrationOpen] = useState(migrationOutcome !== null);
+  /** 「从备份恢复」那个框开着没有；开着时 `shelfName` 是从哪一本的菜单开的（书架头上那一颗开的是 `null`）。 */
+  const [restoreFrom, setRestoreFrom] = useState<{ shelfName: string | null; title: string | null } | null>(null);
+  /** 刚恢复出来的那一本（盘上名字）：那张卡滚到眼前、描一圈边。 */
+  const [restored, setRestored] = useState<string | null>(null);
   /** 从作品里导入完带回来的那句结果：只在第一次开框时说，关了再开就是一个干净的框。 */
   const [arrival, setArrival] = useState(migrationOutcome);
   const busy = opening !== null || creating || clearing || sampling;
@@ -165,6 +177,8 @@ export function WorkHome({
   };
 
   const books = roster === null ? null : shelfBooks(roster, details, new Date());
+  // 没设备份文件夹：两处「从备份恢复」灰着（还没读回来、读不回来不灰，框里会照实说）。
+  const restoreBlocked = backupUnset(backupRoot !== null && backupRoot.ok ? backupRoot.backupRoot : null) ? BACKUP_UNSET_REASON : null;
 
   return (
     <div className="h-full overflow-y-auto bg-(color:--c-f7f3ec)">
@@ -188,6 +202,20 @@ export function WorkHome({
             书架上这一颗照旧开框（只有通用那几类）。
           */}
           <div className="flex shrink-0 items-center gap-1">
+            {restoreBlocked !== null && (
+              <span id="restore-blocked-reason" className="mr-1 text-[12px] text-(color:--c-8d8277)">{restoreBlocked}</span>
+            )}
+            <button
+              type="button"
+              data-restore-entry=""
+              disabled={busy || restoreBlocked !== null}
+              aria-describedby={restoreBlocked === null ? undefined : "restore-blocked-reason"}
+              onClick={() => setRestoreFrom({ shelfName: null, title: null })}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-(color:--c-8d8277) transition hover:bg-(color:--c-efe8de) hover:text-(color:--c-5c554e) disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-(color:--c-8d8277)"
+            >
+              <Glyph name="history" />
+              {RESTORE_ACTION}
+            </button>
             <button
               type="button"
               onClick={() => setMigrationOpen(true)}
@@ -264,6 +292,9 @@ export function WorkHome({
             onOpen={(name) => void openPackage(name)}
             onNew={() => setNaming(true)}
             onSample={() => void runSample()}
+            restoreBlocked={restoreBlocked}
+            onRestore={(book) => setRestoreFrom({ shelfName: book.name, title: book.title })}
+            highlighted={restored}
           />
         )}
       </div>
@@ -273,6 +304,20 @@ export function WorkHome({
           creating={creating}
           onCancel={() => setNaming(false)}
           onCreate={(name) => void runCreate(name)}
+        />
+      )}
+      {restoreFrom !== null && (
+        <RestoreDialog
+          shelfName={restoreFrom.shelfName}
+          shelfTitle={restoreFrom.title}
+          onClose={() => setRestoreFrom(null)}
+          onRestored={(name) => {
+            // 恢复成的是一本新书：关框、书单重读，那张卡亮出来；不打开它（作者：「恢复完回到书架，新书那张卡在眼前」）。
+            setRestoreFrom(null);
+            setRestored(name);
+            setNotice(restoredNotice(name));
+            reload();
+          }}
         />
       )}
       {migrationOpen && (
@@ -404,6 +449,9 @@ function Bookshelf({
   onOpen,
   onNew,
   onSample,
+  restoreBlocked,
+  onRestore,
+  highlighted,
 }: {
   books: readonly ShelfBook[];
   opening: string | null;
@@ -413,9 +461,16 @@ function Bookshelf({
   onOpen: (name: string) => void;
   onNew: () => void;
   onSample: () => void;
+  /** 菜单里「从备份恢复…」为什么点不动（没设备份文件夹）；`null` 是能点。 */
+  restoreBlocked: string | null;
+  onRestore: (book: ShelfBook) => void;
+  /** 刚恢复出来的那一本（盘上名字）。 */
+  highlighted: string | null;
 }) {
   const shelfRef = useRef<HTMLDivElement>(null);
   const columns = useShelfColumns(shelfRef);
+  /** 哪一本的「⋯」菜单开着（盘上名字）。 */
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   // 两格共用「为什么点不动」那一句：只在「新建作品」底下印一遍，「打开示例书」拿它当描述（并排两句一样的话没必要）。
   const blockedId = useId();
   // 新建那一格**永远在最后**（作者：「书架最后一个空元素是添加按钮」）；「打开示例书」紧挨在它前面（EXP-BATCH46 第 2 条：「新建作品」旁边）。
@@ -454,6 +509,14 @@ function Bookshelf({
                   opening={opening === cell.book.name}
                   disabled={disabled}
                   onOpen={() => onOpen(cell.book.name)}
+                  menuOpen={menuFor === cell.book.name}
+                  onMenu={(open) => setMenuFor(open ? cell.book.name : null)}
+                  restoreBlocked={restoreBlocked}
+                  onRestore={() => {
+                    setMenuFor(null);
+                    onRestore(cell.book);
+                  }}
+                  highlighted={highlighted !== null && samePackage(highlighted, cell.book.name)}
                 />
               ) : cell.kind === "sample" ? (
                 <SampleBookOnShelf key="示例书" disabled={disabled} blocked={createBlocked} blockedId={blockedId} onSample={onSample} />
@@ -476,14 +539,94 @@ function BookOnShelf({
   opening,
   disabled,
   onOpen,
+  menuOpen,
+  onMenu,
+  restoreBlocked,
+  onRestore,
+  highlighted,
 }: {
   book: ShelfBook;
   opening: boolean;
   disabled: boolean;
   onOpen: () => void;
+  menuOpen: boolean;
+  onMenu: (open: boolean) => void;
+  restoreBlocked: string | null;
+  onRestore: () => void;
+  highlighted: boolean;
 }) {
+  const itemRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const reasonId = useId();
+  // 刚恢复出来的那一本：滚到眼前（书架长的时候它可能在最底下一层）。
+  useEffect(() => {
+    if (highlighted) itemRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [highlighted]);
+  // 菜单开着：点菜单外面、按 Esc 收起。挂 `click` 不挂 `pointerdown`：按下就收的话，点的那一下落到下面的书上（打开了它）。
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onClick = (event: MouseEvent) => {
+      if (itemRef.current !== null && event.target instanceof Node && itemRef.current.contains(event.target)) return;
+      onMenu(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onMenu(false);
+    };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen, onMenu]);
   return (
-    <div role="listitem" className="shrink-0" style={{ width: BOOK_WIDTH }}>
+    <div
+      ref={itemRef}
+      role="listitem"
+      data-book-card={book.name}
+      data-just-restored={highlighted ? "" : undefined}
+      className={`group/book relative shrink-0 rounded-md ${highlighted ? "outline outline-2 outline-offset-4 outline-(color:--c-b99a6f)" : ""}`}
+      style={{ width: BOOK_WIDTH }}
+    >
+      {/*
+        书的菜单（RESTORE）：封面右上角一颗「⋯」，指到这本书、或者键盘走到它时出现（菜单开着时一直在）。和打开书那颗按钮是兄弟、不套在里面
+        （按钮里不能再放按钮）。现在只有一项「从备份恢复…」：框停在这一本。
+      */}
+      <button
+        type="button"
+        aria-label={bookMenuLabel(book.title)}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        aria-controls={menuOpen ? menuId : undefined}
+        data-book-menu=""
+        disabled={disabled}
+        onClick={() => onMenu(!menuOpen)}
+        className={`absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-md bg-(color:--c-fffdf9)/90 text-[15px] leading-none text-(color:--c-5c554e) shadow-sm transition hover:bg-(color:--c-fffdf9) focus-visible:opacity-100 ${menuOpen ? "opacity-100" : "opacity-0 group-hover/book:opacity-100 group-focus-within/book:opacity-100"}`}
+      >
+        ⋯
+      </button>
+      {menuOpen && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={bookMenuLabel(book.title)}
+          className="absolute right-1.5 top-10 z-20 w-max min-w-[150px] rounded-lg border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) py-1 shadow-lg"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={restoreBlocked !== null}
+            aria-describedby={restoreBlocked === null ? undefined : reasonId}
+            onClick={onRestore}
+            className="block w-full px-3 py-1.5 text-left text-[13px] text-(color:--c-3f3934) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2) disabled:hover:bg-transparent"
+          >
+            {RESTORE_ACTION}
+          </button>
+          {restoreBlocked !== null && (
+            <p id={reasonId} className="px-3 pb-1 text-[12px] leading-5 text-(color:--c-8d8277)">{restoreBlocked}</p>
+          )}
+        </div>
+      )}
       <button
         type="button"
         aria-label={bookAccessibleName(book)}

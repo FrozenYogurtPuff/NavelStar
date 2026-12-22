@@ -421,10 +421,10 @@ describe("书架", () => {
     // ~~3 格（两本书 + 新建）~~：EXP-BATCH46 第 2 条加了「打开示例书」那一格。
     expect(items).toHaveLength(4);
     expect(within(items[items.length - 2]).getByRole("button", { name: SAMPLE_BOOK_LABEL })).toBeInTheDocument();
-    expect(within(items[0]).getByRole("button").getAttribute("aria-label")).toContain(
-      displayPackageName(work.packageName),
-    );
-    expect(within(items[1]).getByRole("button").getAttribute("aria-label")).toContain("第二部");
+    // 每本书的格子里两颗按钮：打开书那一颗（可访问名以书名开头）、封面右上角「⋯」（「「书名」的更多操作」，RESTORE）。
+    expect(within(items[0]).getByRole("button", { name: new RegExp(`^${displayPackageName(work.packageName)}`) })).toBeInTheDocument();
+    expect(within(items[1]).getByRole("button", { name: /^第二部/ })).toBeInTheDocument();
+    expect(within(items[0]).getByRole("button", { name: `「${displayPackageName(work.packageName)}」的更多操作` })).toBeInTheDocument();
     // 新建那一格永远是最后一格。
     expect(within(items[items.length - 1]).getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
   });
@@ -528,7 +528,7 @@ describe("书架", () => {
  * 那句话逐字写在这儿（`NOTICE`），不只拿常量比：常量被改空、改丢一半，「在不在」那几条照样过。
  */
 describe("书架上「未设置备份文件夹」那一句", () => {
-  const NOTICE = "未设置备份文件夹。设置后，作品有改动时每小时自动备份。";
+  const NOTICE = "未设置备份文件夹。设置后，作品有改动时自动备份。";
   const notice = () => screen.queryByText(NOTICE, { exact: false });
   const action = () => screen.queryByRole("button", { name: BACKUP_UNSET_ACTION_LABEL });
   const done = new Date(Date.now() - 3_600_000).toISOString();

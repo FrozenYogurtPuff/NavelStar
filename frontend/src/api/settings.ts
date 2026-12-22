@@ -801,7 +801,7 @@ export async function saveWorksRoot(worksRoot: string): Promise<WorksRootLoad> {
 }
 
 /**
- * 备份文件夹（EXP-BATCH46 第 1 条，后端 `backend/auto_backup.py`）：书每小时自动备份到这里，「立即备份」也备到这里。
+ * 备份文件夹（EXP-BATCH46 第 1 条，后端 `backend/auto_backup.py`）：书有改动时自动备份到这里，「立即备份」也备到这里。
  *
  * 和作品文件夹那一格同一个口径：存作者填的**原文**，`effective` 是后端展开以后的绝对路径（没填是 `""`），`exists` 后端看。
  * 不替作者建这个文件夹。没有 `source`：这一格没有环境变量顶着。

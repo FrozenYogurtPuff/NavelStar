@@ -18,7 +18,7 @@ import { makeSamplePackage } from "./lib/world";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/shelf-backup-notice");
-const NOTICE = "未设置备份文件夹。设置后，作品有改动时每小时自动备份。";
+const NOTICE = "未设置备份文件夹。设置后，作品有改动时自动备份。";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 

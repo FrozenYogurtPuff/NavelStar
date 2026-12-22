@@ -173,7 +173,8 @@ test("「全部应用」108 条删章：框里的数是后端去重的那一份�
   await message.getByRole("button", { name: "删除", exact: true }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(async () => (await statuses(page, world, ids)).filter((one) => one === "adopted").length, { timeout: 360_000, intervals: [2_000] }).toBe(108);
-  expect(batchIds).toHaveLength(108);
+  // 前面那一道是测试进程自己问后端（page.request GET /change-items）：`page.on("request")` 的事件要从浏览器传回来，可能比它晚到，听到的那一份要 poll（r2 add-chapter-rename 那一类）。
+  await expect.poll(() => batchIds).toHaveLength(108);
   expect(batchIds[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   expect(new Set(batchIds).size).toBe(1);
   const gone = await book(page, world);

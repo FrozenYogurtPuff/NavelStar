@@ -246,6 +246,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Backups Route */
+        get: operations["list_backups_route_packages_backups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/backups/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Backup Copy Route */
+        get: operations["backup_copy_route_packages_backups_copy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Backup Route */
+        post: operations["restore_backup_route_packages_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/select": {
         parameters: {
             query?: never;
@@ -4384,6 +4435,65 @@ export interface components {
             stopped: true;
             /** Adopted */
             adopted: string[];
+        };
+        /**
+         * BackupBook
+         * @description 备份文件夹里认得的一本（一个子文件夹）。`title` 是最新那一份里的书名（读不出来是子文件夹名）；`shelf_name` 是书架上认这个子文件夹的那一本
+         *     （包名，带后缀），书架上没有是 null。`copies` 新的在前。
+         */
+        BackupBook: {
+            /** Folder */
+            folder: string;
+            /** Title */
+            title: string;
+            /** Shelfname */
+            shelfName: string | null;
+            /** Copies */
+            copies: components["schemas"]["BackupCopy"][];
+        };
+        /**
+         * BackupCopy
+         * @description 备份文件夹里一本书的一份（书架上「从备份恢复」，RESTORE）：`file` 是文件名（恢复时原样交回），`day` 是文件名上的日子（本地日历，
+         *     `YYYY-MM-DD`），`at` 是备份那一刻（zip 的修改时间，UTC，`Z` 结尾），`bytes` 是 zip 多大。
+         */
+        BackupCopy: {
+            /** File */
+            file: string;
+            /** Day */
+            day: string;
+            /** At */
+            at: string;
+            /** Bytes */
+            bytes: number;
+        };
+        /**
+         * BackupCopyFacts
+         * @description `GET /packages/backups/copy`：那一份里的书名、几卷几章、多少字（字数同书架上那个数）。
+         */
+        BackupCopyFacts: {
+            /** Title */
+            title: string;
+            /** Volumecount */
+            volumeCount: number;
+            /** Chaptercount */
+            chapterCount: number;
+            /** Wordcount */
+            wordCount: number;
+        };
+        /**
+         * BackupListResponse
+         * @description `GET /packages/backups`：`off` 没设备份文件夹、`missing` 找不到（`detail` 是给作者看的那一句，`books` 是空的）、`ok`。
+         */
+        BackupListResponse: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "off" | "missing" | "ok";
+            /** Detail */
+            detail: string | null;
+            /** Books */
+            books: components["schemas"]["BackupBook"][];
         };
         /** BackupRootBody */
         BackupRootBody: {
@@ -8581,6 +8691,19 @@ export interface components {
             /** After */
             after: string;
         };
+        /**
+         * RestoreBody
+         * @description `POST /packages/restore`（书架上「从备份恢复」）：备份文件夹里哪一份（子文件夹名、文件名，同 `GET /packages/backups` 回的），恢复成叫什么的新书
+         *     （不带后缀，同新建作品）。
+         */
+        RestoreBody: {
+            /** Folder */
+            folder: string;
+            /** File */
+            file: string;
+            /** Name */
+            name: string;
+        };
         /** RestoreRemovedResponse */
         RestoreRemovedResponse: {
             /** Revision */
@@ -10386,6 +10509,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SamplePackageResponse"];
+                };
+            };
+        };
+    };
+    list_backups_route_packages_backups_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupListResponse"];
+                };
+            };
+        };
+    };
+    backup_copy_route_packages_backups_copy_get: {
+        parameters: {
+            query: {
+                folder: string;
+                file: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupCopyFacts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_backup_route_packages_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageNameResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

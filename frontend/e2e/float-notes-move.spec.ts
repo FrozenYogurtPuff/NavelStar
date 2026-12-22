@@ -167,7 +167,8 @@ test("「移到…」：键盘走完整条挪一张笔记；挪文件夹时它�
   // 存住了：挪进了「人物」，修改时间没动。
   await expect.poll(async () => (await saved(page)).notes.find((one) => one.id === NA)?.folderId).toBe(FA);
   expect((await saved(page)).notes.find((one) => one.id === NA)!.updatedAt).toBe(before);
-  expect(moves).toEqual([`PUT /notes/${NA}/location {"folderId":"${FA}"}`]);
+  // 前面那一道是测试进程自己问后端（page.request GET /work）：`page.on("request")` 的事件要从浏览器传回来，可能比它晚到，听到的那一份要 poll（r2 add-chapter-rename 那一类）。
+  await expect.poll(() => moves).toEqual([`PUT /notes/${NA}/location {"folderId":"${FA}"}`]);
   // 那一行跟着进了折着的「人物」：焦点落在「人物」那一行上，没掉到页首。
   await expect(row(w, `note:${NA}`)).toHaveCount(0);
   await expect(row(w, `folder:note:${FA}`)).toBeFocused();
@@ -193,7 +194,7 @@ test("「移到…」：键盘走完整条挪一张笔记；挪文件夹时它�
   await sidebar(w).getByRole("menu").getByRole("menuitem", { name: "移到…" }).click();
   await folderPicker.getByRole("button", { name: "选择 灵感" }).click();
   await expect.poll(async () => (await saved(page)).noteFolders.find((one) => one.id === FA)?.parentId).toBe(FC);
-  expect(moves).toEqual([
+  await expect.poll(() => moves).toEqual([
     `PUT /notes/${NA}/location {"folderId":"${FA}"}`,
     `PUT /note-folders/${FA}/location {"parentId":"${FC}"}`,
   ]);
@@ -232,7 +233,7 @@ test("「移到…」：键盘走完整条挪一张笔记；挪文件夹时它�
   await expect(confirm).toHaveCount(0);
   await expect(w.locator("[data-card-gone]")).toContainText("这张卡已经不在了（原来是「程录事」）");
   await expect.poll(async () => (await saved(page)).notes.map((one) => one.id)).toEqual([NA]);
-  expect(moves.at(-1)).toBe(`DELETE /notes/${NB}`);
+  await expect.poll(() => moves.at(-1)).toBe(`DELETE /notes/${NB}`);
   expect(moves).toHaveLength(3);
   expect(nativeDialogs).toEqual([]);
 });

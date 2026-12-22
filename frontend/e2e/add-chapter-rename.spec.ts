@@ -92,7 +92,9 @@ test("点「＋ 添加章」：建好「未命名」、全选着；敲「雨夜�
     .poll(() => readChapterPlacesFromDisk(world.packagePath).find((one) => one.id === rain.id)?.title)
     .toBe("雨夜");
   // 改名那一笔带着底稿（BASECHECK）：这一章刚建出来、已确认的名字就是「未命名」。
-  expect(renames).toEqual([{ path: `/api/chapters/${rain.id}`, body: { title: "雨夜", base: { title: "未命名" } } }]);
+  // 等盘上落了以后再看听到的请求要 poll：`page.on("request")` 的事件要从浏览器传回测试进程，测试进程自己读盘可能比它先到（r2 @695b236 红在这里，
+  // 那一刻库里已经是「雨夜」、`renames` 还是空的）。
+  await expect.poll(() => renames).toEqual([{ path: `/api/chapters/${rain.id}`, body: { title: "雨夜", base: { title: "未命名" } } }]);
 
   // —— ③ 刷新页面还是「雨夜」。——
   await openWrite(page, world);
@@ -128,7 +130,8 @@ test("点「＋ 添加章」：建好「未命名」、全选着；敲「雨夜�
 
   // 收尾问磁盘：Esc 那一章还叫「未命名」。它比「霜降」先建，那一笔要是发了改名，「霜降」落库之前就该到了——改名请求只听到这两笔。
   expect(readChapterPlacesFromDisk(world.packagePath).find((one) => one.id === skipped.id)?.title).toBe("未命名");
-  expect(renames).toEqual([
+  // 同上：「霜降」那一笔的请求事件可能比读盘晚到。要的照旧是恰好这两笔（Esc 那一章发了改名，这里永远等不到相等）。
+  await expect.poll(() => renames).toEqual([
     { path: `/api/chapters/${rain.id}`, body: { title: "雨夜", base: { title: "未命名" } } },
     { path: `/api/chapters/${frost.id}`, body: { title: "霜降", base: { title: "未命名" } } },
   ]);
