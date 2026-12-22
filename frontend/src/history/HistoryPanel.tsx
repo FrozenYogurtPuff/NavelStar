@@ -1629,7 +1629,7 @@ export function HistoryPage({
             {failedLine("与最近的版本比较失败：", reasonOf(current.failure))}仍可正常保存。
           </p>
         ) : current.value.latestId === null ? (
-          <p className="mt-6 text-[13px] text-(color:--c-978c82)">还没有保存任何版本，无可比较。</p>
+          <p className="mt-6 text-[13px] text-(color:--c-8d8278)">还没有保存任何版本，无可比较。</p>
         ) : current.value.identical ? (
           <p className="mt-6 text-[13px] text-(color:--c-978c82)">
             {latestTitle === null ? "与最近的版本相同" : `与「${latestTitle}」相同`}，没有需要保存的修改。
@@ -1840,7 +1840,8 @@ export function HistoryPage({
               </div>
             )}
             {timeline.length === 0 && (view.state === "empty" || view.state === "ready") && (
-              <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-(color:--c-a1968b)">
+              // 字色到 3:1（BACKUP2：打开书不再多打一份，只开过的书历史是空的，这一句常见了；~~--c-a1968b~~ 2.61:1，default-contrast 量出来的）。
+              <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-(color:--c-8d8278)">
                 {/* 搜着、后端那一串还没回来：先不说「没有找到」——更早的那几条可能就在路上（EXP-BATCH45 第 2 条）。 */}
                 {needle !== "" && listsDeletions && (deletionsListed === null || (deletionsListed.entries === null && deletionsListed.failure === null))
                   ? "正在搜索…"

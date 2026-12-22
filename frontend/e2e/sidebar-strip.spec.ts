@@ -326,7 +326,8 @@ test("历史收着：竖条条数同展开时那几行（「当前」+ 存的几
   await page.goto("/");
   await expect(editor(page)).toBeVisible();
   await clickRailPage(page, "历史");
-  await expect(listColumn(page).getByRole("option", { name: /收尾前/ })).toBeVisible();
+  // 存的那一份（`收尾前 手动 …`）。~~/收尾前/~~：打开书不再多打一份「当天第一次改动前」（BACKUP2 第 2 条），「当前」那一行写的是「与「收尾前」相同」，两行都对得上。
+  await expect(listColumn(page).getByRole("option", { name: /收尾前 手动/ })).toBeVisible();
   const options = await listColumn(page).getByRole("option").count();
   await sidebarToggle(page, "collapse").click();
   await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：历史");
@@ -423,7 +424,8 @@ test.describe("各页交的条目（故事线 / 时序图 / 时间轴 / 历史 /
     await api(world, "POST", "/history", { label: "竖条里点的那一份" });
     await start(page);
     await clickRailPage(page, "历史");
-    const saved = listColumn(page).getByRole("option", { name: /竖条里点的那一份/ });
+    // 存的那一份；「当前」那一行写的是「与「竖条里点的那一份」相同」（BACKUP2 第 2 条以后打开书不再多打一份），不能两行都对上。
+    const saved = listColumn(page).getByRole("option", { name: /竖条里点的那一份 手动/ });
     await expect(saved).toBeVisible();
     const options = await listColumn(page).getByRole("option").count();
     await collapse(page);
