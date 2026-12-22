@@ -12,7 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
-from .history_pointers import SUMMARY_LEAD, ItemState, ReplayLedger, replay_round, skill_reads_to_keep
+from .history_pointers import (
+    SUMMARY_LEAD,
+    ItemState,
+    ReplayLedger,
+    replay_round,
+    skill_reads_to_keep,
+)
 from .storage import closed_after
 
 
