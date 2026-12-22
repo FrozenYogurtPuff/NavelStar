@@ -38,7 +38,8 @@ const rowLabels = () =>
  * 下面那几条问的是「点一下开 / 收」本身，从根节点都收着的样子起：先把两颗展开着的根节点收起来（带子上那两颗「收起」）。
  */
 function foldRoots() {
-  for (const name of ["收起 1 沈砚入巡夜司", "收起 2 青绫私信"]) fireEvent.click(screen.getByRole("button", { name }));
+  // 里层先收（1.1 也展开着；只收 1 的话 1.1 照旧记着是开的，再展开 1 就直接露出 1.1.1）。
+  for (const name of ["收起 1.1 名册第三十七行", "收起 1 沈砚入巡夜司", "收起 2 青绫私信"]) fireEvent.click(screen.getByRole("button", { name }));
 }
 
 const toChapters = () =>

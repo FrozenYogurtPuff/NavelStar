@@ -1738,8 +1738,17 @@ function WorldWorkbench() {
   // `.find() ?? [0]` is undefined once the last card is gone — reachable by
   // deleting them all, and the state a package with no cards in it starts in.
   // 没选过（`conceptId` 是 `null`，或指着的那张已经没了）：此刻已经登场的第一张，一张都没登场才落第一张（UIPOLISH 7，`defaultConcept`）。~~`?? concepts[0]`~~。
-  const concept: Concept | undefined =
-    currentWork.concepts.find((item) => item.id === session.conceptId) ?? defaultConcept(currentWork, session.worldTimeId);
+  /*
+    **挑中了就定住**：缺省那一张一画出来就记在这一页的记忆里（`world:default-concept`），之后照它画，不再每画一次重挑——作者在它上面改了登场时间、它此刻
+    不在场了，页面不该自己换成另一张（真改着的那一张从眼前溜走）。作者点了别的卡（`conceptId` 有了）照点的；记着的那张删了再重挑。
+  */
+  const [heldDefaultConcept, setHeldDefaultConcept] = useRemembered<string | null>("world:default-concept", null);
+  const pickedConcept = currentWork.concepts.find((item) => item.id === session.conceptId);
+  const heldConcept = heldDefaultConcept === null ? undefined : currentWork.concepts.find((item) => item.id === heldDefaultConcept);
+  const concept: Concept | undefined = pickedConcept ?? heldConcept ?? defaultConcept(currentWork, session.worldTimeId);
+  useEffect(() => {
+    if (pickedConcept === undefined && heldConcept === undefined && concept !== undefined) setHeldDefaultConcept(concept.id);
+  }, [pickedConcept, heldConcept, concept, setHeldDefaultConcept]);
   const material: Material | undefined = currentWork.materials.find((item) => item.id === session.materialId) ?? currentWork.materials[0];
   /*
     单编开着没有，记在这个标签里（作者 11-15 批的标签页：「每个标签记着自己的样子」）。记的是「开着单编」，**不是哪一篇**：单编里在清单点另一份开的是一个新
