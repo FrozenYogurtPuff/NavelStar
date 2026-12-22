@@ -2,14 +2,16 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
+import { WEB_BUILDS } from "./lib/web";
 import { startSampleWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
 
 /**
  * 升级后浏览器还在用旧页面（作者 11-13，单子 order-stale-page-cache fe 段）：真浏览器里走一遍「页面比服务旧」那几步。
  *
- * - **页面是哪一版**：这一份世界起 vite 时带 `VITE_APP_VERSION=local-42`（`lib/world.ts` 的 `childEnv` 把 `process.env` 原样交给 vite；只在
- *   起世界那一下设上、起完马上还原，别的用例照旧是没版本的开发页面——没版本就连问都不问，见 `src/staleVersion.ts`）。
+ * - **页面是哪一版**：发的是打包时写进 `VITE_APP_VERSION=local-42` 的那一份（`lib/web.ts` 的 `WEB_BUILDS["version-local-42"]`，开跑前和产品原样那一份
+ *   一起打；`NAVELSTAR_E2E_DEV=1` 时同一个变量交给这一个世界的 vite 现读）。别的用例照旧是没版本的页面——没版本就连问都不问，见 `src/staleVersion.ts`。
+ *   ~~起世界那一下往 `process.env` 里设上、起完还原，由 vite 现读~~：打包版的版本号是打包时定死的（单子 GATEFAST）。
  * - **服务是哪一版**：`GET /api/app/version` 用 `page.route` 回（开发起的后端回 `"dev"`，dev 不比；这里要的是「服务已经是新版」那一刻）。
  * - 数页面加载了几次（`document` 请求）：自己刷新只刷一次，不死循环。问了几次版本不数准数：开发页面开着 StrictMode，副作用挂两遍、一次加载问两次
  *   （打包版只问一次）；只比「问没问」「藏到后台时多没多问」。
@@ -18,20 +20,12 @@ import { railItem } from "./lib/nav";
  */
 
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/stale-page");
-const PAGE_VERSION = "local-42";
+const PAGE_VERSION = WEB_BUILDS["version-local-42"].VITE_APP_VERSION;
 const STALE_TEXT = "页面不是最新版本，请刷新页面。";
 
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
-    const before = process.env.VITE_APP_VERSION;
-    process.env.VITE_APP_VERSION = PAGE_VERSION;
-    let world: World;
-    try {
-      world = await startSampleWorld();
-    } finally {
-      if (before === undefined) delete process.env.VITE_APP_VERSION;
-      else process.env.VITE_APP_VERSION = before;
-    }
+    const world = await startSampleWorld({ web: "version-local-42" });
     try {
       await use(world);
     } finally {

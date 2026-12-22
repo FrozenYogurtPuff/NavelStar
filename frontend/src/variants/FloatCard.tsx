@@ -790,11 +790,23 @@ function LongTextEditor({
   onWrite: (text: string) => void;
 }) {
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  /*
+    量高、设上；**设上之后框变宽 / 变窄了（卡片滚动格的滚动条跟着出来 / 没了）就按新的宽再量一次**，宽不再变为止（最多三回：变窄只会多折行、
+    更高，滚动条出来以后就不会再没，两回就停）。~~量一次就交给宽度监听（下面那个 `ResizeObserver`）去补~~：框刚挂上时是一行高，卡片装得下、
+    没有滚动条，量到的是没有滚动条时的宽；设上以后滚动条出来、框窄一条，全靠监听头一回报宽时再量一次补回来。整套 e2e 改跑打包好的页面以后
+    （单子 GATEFAST，12-22）`float-long-text-scroll.spec.ts`「重开这张卡」红了两条（卷纲、写作守则：框里藏着 85px 字），开发版的整门槛这一处历来不红；
+    单跑、重复跑都补得上，没钉死打包版满负载时那一回为什么没补上。把监听那一下补量拿掉：原来的写法七类框全红在同一个 85px 上，这样写七类全绿
+    （`worker-out/gatefast/runs/floatfix/`）——挂上那一下自己就量对，不再靠监听来补。
+  */
   const fit = useCallback(() => {
     const node = boxRef.current;
     if (node === null) return;
     const borders = node.offsetHeight - node.clientHeight;
-    node.style.height = `${Math.max(textHeight(node, node.value), LONG_TEXT_LINE) + Math.max(0, borders)}px`;
+    for (let turn = 0; turn < 3; turn += 1) {
+      const width = getComputedStyle(node).width;
+      node.style.height = `${Math.max(textHeight(node, node.value), LONG_TEXT_LINE) + Math.max(0, borders)}px`;
+      if (getComputedStyle(node).width === width) break;
+    }
     keepCaretInView(node);
   }, []);
   useLayoutEffect(fit, [fit, value]);

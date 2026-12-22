@@ -24,7 +24,7 @@ import { createPortal } from "react-dom";
 import { settingsDropImpacts, type SettingsDropImpacts } from "../settingsDropImpact";
 import { useDraftHistory } from "../draftHistory";
 import { lineAround, pastedText } from "../textChange";
-import { FindReplaceBar } from "../FindReplaceBar";
+import { FindReplaceBar, type FindReplaceBarHandle } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { beatCharacterCount, CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
 import { MIN_VISIBLE_CENTER_WIDTH, useHeaderPinned, usePageOnRight, usePanesSwapped } from "../appearance";
@@ -6982,6 +6982,9 @@ export function WriteSurface() {
    * 和底栏引用条的 ×（`session.requestSelection("dismiss")`，三页都按得到）。
    */
   const selection = session.selection;
+  /** 键盘那一层（⌘F 把选着的字填进查找框）读这一刻的选区，不为它重装监听。 */
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const setSelection = session.setSelection;
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
@@ -7035,6 +7038,12 @@ export function WriteSurface() {
   const preview = session.changePreview;
   /** 章内查找那一条开着没有。**只有开着的时候屏幕上才有它**，关掉就整条不画。 */
   const [finding, setFinding] = useState(false);
+  /**
+   * 查找条开着时再按 ⌘F 用它把光标送回查找框（`FindReplaceBarHandle`）；`findSeed` 是打开那一下查找框里先填的字（正文里选着的那段，
+   * 查找条挂上读完就清，`FindReplaceBar` 的 `seed`）。
+   */
+  const findBarRef = useRef<FindReplaceBarHandle>(null);
+  const [findSeed, setFindSeed] = useState("");
   /**
    * 让正文把哪一处选中并（必要时）滚进视野。形状照 `writingTarget` 那一套：带一个
    * `requestId`，消费者记住自己吃过哪一号——不然连着两次跳到同一处（比如只有一处
@@ -7220,6 +7229,20 @@ export function WriteSurface() {
       }
       if (accel && (event.key === "f" || event.key === "F")) {
         event.preventDefault();
+        /*
+          正文里选着一段字：填进查找框（同常见编辑器）。只认手在正文里那一下的选区——光标在查找框、替换框里按的不换框里的字。跨段的不填：
+          单行的查找框装不下换行，填进去也找不到原来那一段。
+        */
+        const holder = focused instanceof Element ? focused : focused.parentElement;
+        const inManuscript = holder?.closest('[contenteditable="true"]') != null;
+        const picked = inManuscript ? (selectionRef.current?.text ?? "") : "";
+        const seed = picked !== "" && !picked.includes("\n") ? picked : null;
+        // 已经开着：不关、不重挂（替换为那一格的字照留），光标回查找框并全选（通读清单 11：~~照旧 `setFinding(true)`~~，开着时什么都没发生，接着打的字写进正文）。
+        if (finding) {
+          findBarRef.current?.focusNeedle(seed);
+          return;
+        }
+        setFindSeed(seed ?? "");
         setFinding(true);
         return;
       }
@@ -8138,7 +8161,14 @@ export function WriteSurface() {
               }}
               onRedo={redo}
               finding={finding}
-              onToggleFind={() => (finding ? closeFind() : setFinding(true))}
+              onToggleFind={() => {
+                if (finding) {
+                  closeFind();
+                  return;
+                }
+                setFindSeed("");
+                setFinding(true);
+              }}
               selectedText={
                 selection === null || selection.to <= selection.from
                   ? null
@@ -8223,6 +8253,9 @@ export function WriteSurface() {
           // 画：那一屏的正文是提议改完的样子，不是作者的稿子，在上面替换没有意义。
           <FindReplaceBar
             key={chapter.id}
+            ref={findBarRef}
+            seed={findSeed}
+            onSeedUsed={() => setFindSeed("")}
             text={text}
             onTextChange={(next, edits) =>
               session.setDraftText(chapter.id, next, edits)

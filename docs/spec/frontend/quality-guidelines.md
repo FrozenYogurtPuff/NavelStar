@@ -118,22 +118,35 @@ Conventions:
 
 ### Browser E2E is outside `npm run verify` — run it before integration
 
-`frontend/e2e/**` starts a real seed, uvicorn, Vite, and Chromium. It is not part of
+`frontend/e2e/**` starts a real seed, uvicorn, a page server, and Chromium. It is not part of
 `npm run verify`, so a broken browser contract can stay red unnoticed: after the 2026-09-12
 「+ 新增卷」redesign removed 「新建章」, five of six E2E cases remained red until 2026-09-13;
 `596b86d` brought them up to date.
 
+Since GATEFAST (2026-12-22) the browser never sees a Vite dev server. `global-setup.ts` runs
+`vite build --sourcemap` from the current source into a directory under `test-results/` that only
+this run can own (Playwright empties `test-results/` before global setup); a failed build fails the
+whole run, and every world refuses a build directory that this run did not stamp. Each world then
+starts `e2e/lib/webServer.ts`, which serves that build the way `backend/app.py` `_serve_web`
+does and forwards `/api` exactly the way `vite.config.ts` `server.proxy["/api"]` does (503
+`backend_unreachable` when the backend is down, the browser side cut when the upstream body
+breaks off, streaming, no timeout). Do not add a `preview` block or anything else to
+`vite.config.ts` for the tests. A build-time variable (`VITE_APP_VERSION`) needs its own entry in
+`e2e/lib/web.ts` `WEB_BUILDS`. To debug against the dev server, run with `NAVELSTAR_E2E_DEV=1`;
+to read a minified stack, pipe it through `node scripts/e2e-map-stack.mjs`. Details in
+`frontend/e2e/README.md`.
+
 Run E2E in a detached tree. Clone `frontend/node_modules` with `cp -c -R`; never symlink it,
-because a symlink makes the E2E Vite process and the author's live dev server contend for
-`node_modules/.vite`. Set `NAVELSTAR_PYTHON`, `PYTHONUSERBASE`, and
+because a symlink makes a dev-mode E2E Vite process (`NAVELSTAR_E2E_DEV=1`) and the author's live
+dev server contend for `node_modules/.vite`. Set `NAVELSTAR_PYTHON`, `PYTHONUSERBASE`, and
 `NAVELSTAR_WORKS_HOME=<temporary directory>`, then verify that the author's settings-file
 sha256 is unchanged after the run.
 
 `no-outbound.spec.ts` observes requests without blocking them and asserts that every request
 stays on the two ports owned by that test world (`58afade`). Fonts must remain self-hosted via
 `@fontsource-variable`; do not reintroduce an external font request. Agentation remains enabled
-by default for the author's development server and is disabled only in E2E with
-`VITE_AGENTATION=off`.
+by default for the author's development server; the built page used by E2E tree-shakes it, and the
+dev-mode E2E Vite (`NAVELSTAR_E2E_DEV=1`) disables it with `VITE_AGENTATION=off`.
 
 ### 在真浏览器里自查时，这两条让人白跑一趟（2026-09-19 各踩了一次）
 
