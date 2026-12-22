@@ -653,7 +653,11 @@ function TimelineList({
                     : "text-(color:--c-9a5a00) hover:bg-(color:--c-fffdf9)"
                 }`}
               >
-                ⟳ 此刻
+                {/* ~~`⟳` 字符~~：画的（`refresh`，UIPOLISH 2）。 */}
+                <span className="inline-flex items-center gap-1">
+                  <Glyph name="refresh" className="text-[13px]" />
+                  此刻
+                </span>
               </button>
             )}
             <ListAction onClick={newTimePoint}>新建时间点</ListAction>

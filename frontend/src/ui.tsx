@@ -4,6 +4,7 @@ const glyphs: Record<string, string> = {
   book: "▥",
   write: "✎",
   plan: "⌘",
+  // 放大镜、齿轮、时钟、文件四个 12-23 起画出来（`drawnGlyphs`，UIPOLISH 2），这里的字只在画的那一张缺了时兜底。
   search: "⌕",
   settings: "⚙",
   plus: "+",
@@ -79,6 +80,43 @@ const glyphs: Record<string, string> = {
  * 走字号和颜色，站在 ✎ ⌘ 旁边笔画粗细差不多。
  */
 const drawnGlyphs: Record<string, ReactNode> = {
+  /*
+   * 放大镜、齿轮、时钟、文件、回到此刻（通读清单 12-22 第 15 条，单子 UIPOLISH 2）：~~`⌕` `⚙` `◷` `▤` `⟳` 五个字符~~——字体里本来就画得小，
+   * 同一个字号下墨只占框的一半上下（`shots/30-toolbar.png`、`33-plan.png`），看不清。改成画的，规格同这一族（viewBox 16、stroke 1.4、圆头圆角、
+   * `1em` 见方），图形占满同样大小的框：放大镜、钟面、文件都画到 2–14 那一圈，同旁边图标栏那几颗。名字照旧（`search` / `settings` / `clock` /
+   * `file`，画的排在字的前面，`Glyph` 先找这一张），用到它们的地方不用改；`refresh` 是新起的，给原来裸写 `⟳` 的那两处（时间轴「此刻」、时间轨「回到此刻」）。
+   * 时钟和图标栏「历史」（`railHistory`）分得开：历史那一颗带逆时针箭头、钟面开口；这一颗是整圈钟面。
+   */
+  search: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="search" className="h-[1em] w-[1em]">
+      <circle cx="7" cy="7" r="4.6" />
+      <path d="M10.4 10.4l3.4 3.4" />
+    </svg>
+  ),
+  settings: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="settings" className="h-[1em] w-[1em]">
+      <path d="M6.26 3.64 6.67 1.74h2.66l.41 1.9 1.17.67 1.84-.6 1.34 2.32-1.44 1.3v1.34l1.44 1.3-1.34 2.32-1.84-.6-1.17.67-.41 1.9H6.67l-.41-1.9-1.17-.67-1.84.6-1.34-2.32 1.44-1.3V7.33L1.91 6.03l1.34-2.32 1.84.6z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  ),
+  clock: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="clock" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.6V8l2.4 1.6" />
+    </svg>
+  ),
+  file: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="file" className="h-[1em] w-[1em]">
+      <rect x="2.8" y="2" width="10.4" height="12" rx="1.6" />
+      <path d="M5.4 5.6h5.2M5.4 8.2h5.2M5.4 10.8h3.2" />
+    </svg>
+  ),
+  refresh: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="refresh" className="h-[1em] w-[1em]">
+      <path d="M13.2 8A5.2 5.2 0 1 1 11.6 4.3" />
+      <path d="M13 1.9v2.8h-2.8" />
+    </svg>
+  ),
   /*
    * 最左边图标栏那十一个（作者 11-14 批的左侧导航，单子 order-left-rail；图形照 exp 原型 `proto-rail4.mjs` 的 `I` 那一段）：书架 左箭头、
    * 正文 笔、故事线 两条交织的线、大纲 缩进列表、时间轴 竖线两节点、时序图 坐标轴折线、设定卡 叠卡、参考资料 翻开的书、浮窗 两个叠窗、
@@ -709,6 +747,20 @@ export function Spinner() {
         …
       </span>
     </>
+  );
+}
+
+/**
+ * 一句以「◷ 」打头的字（上下文清单那一格时间「◷ 青绫抵司」，`contextList.ts` 的 `badge`）：打头那个字符画成钟（`clock`，UIPOLISH 2），后面照字。
+ * 数据里照旧带着 `◷`（发出去的、读屏标签里那一份不变），只有画的时候换。不以它打头的原样。
+ */
+export function ClockText({ text }: { text: string }) {
+  if (!text.startsWith("◷")) return <>{text}</>;
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <Glyph name="clock" />
+      {text.slice(1).trimStart()}
+    </span>
   );
 }
 

@@ -168,6 +168,7 @@ import {
   CARET_OPEN,
   Caret,
   Chevron,
+  ClockText,
   DISCLOSURE_MARK,
   DrawerCaret,
   Glyph,
@@ -6616,7 +6617,7 @@ function ContextRow({
             {entry.badge !== "" &&
               (card === null ? (
                 <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">
-                  {entry.badge}
+                  <ClockText text={entry.badge} />
                 </span>
               ) : (
                 /*
@@ -6631,7 +6632,7 @@ function ContextRow({
                   className="shrink-0 px-1 text-[12px] text-(color:--c-a0958a)"
                   aria-label={`${entry.title} · ${entry.badge}`}
                 >
-                  {entry.badge}
+                  <ClockText text={entry.badge} />
                 </span>
               ))}
             {card !== null && (

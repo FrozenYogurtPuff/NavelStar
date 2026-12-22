@@ -897,7 +897,9 @@ describe("全书搜索 · 设定里的字（单 21 · B4）", () => {
     typeQuery("金丹");
     const row = await screen.findByRole("button", { name: "打开设定「沈砚」在「初始」那一份的境界" });
     expect(row).toHaveTextContent("境界");
-    expect(row).toHaveTextContent("◷ 初始");
+    // 钟是画的（`clock`，UIPOLISH 2），字里只剩「初始」。
+    expect(row).toHaveTextContent("初始");
+    expect(row.querySelector('[data-icon="clock"]')).not.toBeNull();
     expect(row).not.toHaveTextContent("fieldValue");
   });
 });

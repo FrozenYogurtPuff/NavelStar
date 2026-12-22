@@ -263,7 +263,7 @@ for (const fallback of [false, true]) {
     // 短标题、小标签少：两枚都在第一行右边。
     const few = await measure(head(page, "n6"));
     rules(few, "当众揭穿");
-    expect(few.tags.map((tag) => tag.text)).toEqual(["确定", "◷结案前夜"]);
+    expect(few.tags.map((tag) => tag.text)).toEqual(["确定", "结案前夜"]); // 钟是画的（`clock`，UIPOLISH 2），字里不再有「◷」。
     expect(tagLines(few)).toHaveLength(1);
     expect(near(few.tags[0].top - few.tags[0].marginTop, few.title.top), "两枚和标题同一行").toBe(true);
 

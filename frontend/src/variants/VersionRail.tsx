@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { defaultFolded, stepUpdate, versionRail } from "../versionRail";
 import type { Tensed, Work } from "../types";
-import { Caret } from "../ui";
+import { Caret, Glyph } from "../ui";
 import { cardVersions, ORIGIN_VERSION } from "../locks";
 import { LockToggle } from "./LockToggle";
 
@@ -203,7 +203,11 @@ export function VersionRail({
               : "text-(color:--c-9a5a00) hover:bg-white"
           }`}
         >
-          ⟳ 回到此刻
+          {/* ~~`⟳` 字符~~：画的（`refresh`，UIPOLISH 2）。 */}
+          <span className="inline-flex items-center gap-1">
+            <Glyph name="refresh" className="text-[14px]" />
+            回到此刻
+          </span>
         </button>
       </div>
       <div className="flex items-center gap-2">
