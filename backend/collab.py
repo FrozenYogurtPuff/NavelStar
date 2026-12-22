@@ -141,11 +141,11 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         _add_column(conn, "handoff", "unrecorded_prose", "TEXT")
         # 写回来的正文没写完（AITRUST 第 2 条，`writer.CUT_SENTENCES` 的键：length / content_filter）：全自动模式不采纳它那一条（`auto_step.adopt_on_backend`）。同上只加一列。
         _add_column(conn, "handoff", "prose_cut", "TEXT")
-    # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
-    # 自动压缩连着失败几次、最后一次失败时能压的那几轮多长（AITRUST 第 4 条，`compaction.auto_allowed`）：同上只加两列，旧的那几行是 0 次。
+    # 自动压缩连着失败几次、最后一次失败时能压的那几轮多长（AITRUST 第 4 条，`compaction.auto_allowed`）：只加两列，旧的那几行是 0 次。
     if "thread_compaction" in tables:
         _add_column(conn, "thread_compaction", "auto_failures", "INTEGER NOT NULL DEFAULT 0")
         _add_column(conn, "thread_compaction", "auto_failed_tokens", "INTEGER")
+    # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
     if "round_persona" in tables:
         _add_column(conn, "round_persona", "failure_reason", "TEXT")
         # 改写请求发出去了没有（CONTROL 11-12：选的改写模型用不了时根本没发，用量那一格是 null、不是 0 秒）。
