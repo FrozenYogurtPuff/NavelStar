@@ -937,8 +937,8 @@ function TimelineList({
                 }`}
               >
                 {/*
-                  **名字优先，统计先让**（EXP-BATCH4 单 19 · 五）：名字按自己的宽度排（`shrink`，不 `flex-1`），右边那串统计收得比它快一千倍、
-                  收不下就省略号（悬停看全）。~~名字 `flex-1`、标签和统计都 `shrink-0`~~：标上「要删掉」、统计又长（「2节点·3快照·2登场/退场」）时，
+                  **名字优先，统计先让**（EXP-BATCH4 单 19 · 五）：名字按自己的宽度排（`shrink`，不 `flex-1`），右边那串统计只拿名字剩下的宽，
+                  ~~收得比它快一千倍、收不下就省略号~~ 整串放得下才显示、放不下整串不显示（UIPOLISH 4，`WholeOrNothing`；悬停看全）。~~名字 `flex-1`、标签和统计都 `shrink-0`~~：标上「要删掉」、统计又长（「2节点·3快照·2登场/退场」）时，
                   宽度全从名字里扣，「入司夜」只剩「入…」、「青绫抵司」只剩「青·」（单 18 文件夹那张截图七行）。统计让到一个字都不剩，名字才开始截。
                 */}
                 <span data-time-name="" className={`min-w-0 shrink truncate text-[13.5px] ${selected ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}>
@@ -950,9 +950,7 @@ function TimelineList({
                   </span>
                 )}
                 {/* 指到这一行时隐掉（行尾「× 🔒」叠在这一截上，同章树那一行的字数、故事线左栏的「N 个节点」）：~~半截字露在 × 左边~~。 */}
-                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-(color:--c-8d8277) transition group-hover/time:opacity-0">
-                  {countsOf(usage)}
-                </span>
+                <WholeOrNothing text={countsOf(usage)} className="text-[11.5px] text-(color:--c-8d8277) transition group-hover/time:opacity-0" />
               </button>
               {/* ~~`<LiveFields mark={mark} />`~~：同文件夹那一行——这一行显示名字和引用数，描述画在详情那一框里。 */}
               </div>
@@ -991,6 +989,25 @@ function TimelineList({
         </button>
       </div>
     </LeftRail>
+  );
+}
+
+/**
+ * 行尾那串统计**整串放得下才显示，放不下整串不显示**（通读清单 12-22 第 17 条，单子 UIPOLISH 4）。~~`min-w-0 shrink-[1000] truncate`~~：
+ * 名字优先、统计先让（EXP-BATCH4 单 19 · 五，照旧），让到最后剩「1·」「0…」半截字。
+ *
+ * 做法不量宽度：外面这一格吃名字剩下的宽（`flex-1 basis-0`，一点不跟名字抢），里面一根 0 宽的桩在前、整串（`whitespace-nowrap`，不缩）在后，
+ * **允许折行、只露第一行**（固定行高 + `overflow-hidden`）。整串放不下第一行就整串折到第二行、被裁掉；左栏拖宽拖窄由排版当场重排，不用听尺寸。
+ * 悬停看全：`title` 挂在外面这一格上（放不下时这一格还在、照旧占着名字剩下的那一截）。
+ */
+function WholeOrNothing({ text, className }: { text: string; className: string }) {
+  return (
+    <span title={text} data-whole-or-nothing="" className={`flex h-[18px] min-w-0 flex-1 basis-0 flex-wrap justify-end overflow-hidden leading-[18px] ${className}`}>
+      <span aria-hidden="true" className="h-[18px] w-0" />
+      <span data-time-counts="" className="shrink-0 whitespace-nowrap">
+        {text}
+      </span>
+    </span>
   );
 }
 
