@@ -511,7 +511,8 @@ function BookOnShelf({
             上次备份（EXP-BATCH46 第 1 条，`bookshelf.ts` 的 `backupLine`）：没设备份文件夹不画；找不到也只是这一行小字，不弹框、不拦打开。
           */}
           {book.backup !== null && (
-            <div data-book-backup="" className="mt-0.5 truncate text-[12px] text-(color:--c-a1968b)">
+            // 超宽截断，悬停看全（`title`）：备份失败那一句带着原因，可能比书的封面宽（BACKUP2 第 5 条）。
+            <div data-book-backup="" title={book.backup} className="mt-0.5 truncate text-[12px] text-(color:--c-a1968b)">
               {book.backup}
             </div>
           )}

@@ -117,7 +117,7 @@ def test_a_new_book_with_the_name_of_a_deleted_one_does_not_overwrite_its_backup
     _look(app)
     assert {name: data for name, data in _tree(folder).items() if name.startswith("巡夜录/")} == old
     assert sorted(_tree(folder)) == [f"巡夜录/巡夜录-{TODAY}.zip", f"{NEW_FOLDER}/{NEW_FOLDER}-{TODAY}.zip"]
-    assert _shelf(client)["巡夜录.navelstar"] == {"state": "done", "at": "2026-12-08T02:30:00Z"}
+    assert _shelf(client)["巡夜录.navelstar"] == {"state": "done", "at": "2026-12-08T02:30:00Z", "failure": None, "failedAt": None}
 
     for day in range(1, 80, 3):  # 新书天天写、天天备：保留规则只管它自己那个子文件夹
         Clock.now = T0 + day * 86_400

@@ -18,7 +18,7 @@
   「最后一次改动」是看见指纹变了的那一刻（最多晚 `TICK_SECONDS`）；经 `app.history_write_guard` 的写入当场记一下（`Watcher.touch`）。
   没有改动就什么都不做：不读备份文件夹以外的东西、不出新文件、不改旧文件的修改时间。
 - **不挡写入**：看指纹、打包都在后台线程里；指纹按文件大小和修改时间记着（`_digest`），没动过的库不重算。同一本书同一时间只跑一份
-  （`_book_lock`）。备不成只记一行日志，过 `RETRY_SECONDS` 再试。
+  （`_book_lock`）。备不成记下原因（书架上那一行照实说，`backup_status` 的 `failure`），过 `RETRY_SECONDS` 再试，下一次备成就没了。
   「立即备份」（`POST /backups/run` → `backup_now`）不看间隔、不看有没有改动，书架上每一本都备一次。
 - **备成什么**：一本书一个 zip，就是「导出作品包」（`package_transfer.export_package`，`BACKUP_CHOICE`），能被「导入作品包」原样导回去：
   书（work.sqlite3）、协作对话（collab.sqlite3，连同删掉还能拿回的那些）、整理器的索引。**不带历史版本**（备份自己就是一串按日期的版本）、
@@ -97,6 +97,8 @@ _PENDING: dict[str, threading.Thread] = {}
 _BOOK_LOCKS: dict[str, threading.Lock] = {}
 _RETRY_AT: dict[str, float] = {}
 """备不成的书，最早什么时候再试（`clock` 的秒）。"""
+_FAILED: dict[str, tuple[str, str]] = {}
+"""最近一次没备成的书：（那一刻 UTC，给作者看的原因）。下一次备成就删。只在本进程里：重启以后下一次再试的结果说了算。"""
 _DIGESTS: dict[str, tuple[tuple[Any, ...], str]] = {}
 _NOTES: dict[str, tuple[tuple[int, int], dict[str, Any] | None]] = {}
 _LEGACY: dict[tuple[str, int, int, str], bool] = {}
@@ -448,27 +450,30 @@ def backup_status(package: str | Path, root: Path | None = None, *, root_exists:
     - ``missing``：设了但找不到（盘没插、路径没了）；
     - ``never``：还没备份过；
     - ``done``：``at`` 是上一份的时间（UTC，`Z` 结尾）。
+    - ``failure`` / ``failedAt``：最近一次没备成（原因、那一刻）；之后备成了就是 ``None``。
 
     只看备份文件夹，不碰书。``root`` / ``root_exists`` 给书单那一圈用：一次读设置、看一次文件夹。
     """
+    failed = _FAILED.get(_key(package))
+    failure = {"failure": failed[1], "failedAt": failed[0]} if failed is not None else {"failure": None, "failedAt": None}
     if root is None:
         from .settings import backup_root
 
         root = backup_root()
         if root is None:
-            return {"state": "off", "at": None}
+            return {"state": "off", "at": None, "failure": None, "failedAt": None}
     if root_exists is None:
         root_exists = root.is_dir()
     if not root_exists:
-        return {"state": "missing", "at": None}
+        return {"state": "missing", "at": None, **failure}
     try:
         folder = _folder_for(root, package, claim=False)
         latest = _latest(folder, clock()) if folder is not None else None
     except OSError:
-        return {"state": "missing", "at": None}
+        return {"state": "missing", "at": None, **failure}
     if latest is None:
-        return {"state": "never", "at": None}
-    return {"state": "done", "at": _iso(latest.shown_at)}
+        return {"state": "never", "at": None, **failure}
+    return {"state": "done", "at": _iso(latest.shown_at), **failure}
 
 
 def prune(folder: Path, stem: str, today: date) -> list[str]:
@@ -548,6 +553,7 @@ def _write_backup(package: str | Path, root: Path) -> Path:
         partial.unlink(missing_ok=True)
     prune(folder, stem, day)
     with _LOCK:
+        _FAILED.pop(key, None)
         _RETRY_AT.pop(key, None)
     return final
 
@@ -570,6 +576,7 @@ _FAILURES = (OSError, sqlite3.Error, PackageError, ValueError, zipfile.BadZipFil
 
 def _record_failure(key: str, error: BaseException) -> None:
     with _LOCK:
+        _FAILED[key] = (_iso(clock()), _reason(error))
         _RETRY_AT[key] = clock() + RETRY_SECONDS
 
 
@@ -787,7 +794,7 @@ def checked_root() -> Path:
 
 
 def backup_now(package: str | Path, root: Path) -> Path:
-    """不看间隔、不看有没有改动，马上备一份（后台正在备这一本就等它备完再备）。没备成过 `RETRY_SECONDS` 后台再试。"""
+    """不看间隔、不看有没有改动，马上备一份（后台正在备这一本就等它备完再备）。没备成记下原因（书架上那一行）再抛出去。"""
     key = _key(package)
     with _book_lock(key):
         try:
@@ -829,6 +836,7 @@ def forget(packages: Iterable[str | Path] = ()) -> None:
     del packages
     with _LOCK:
         _RETRY_AT.clear()
+        _FAILED.clear()
         _NOTES.clear()
         _LEGACY.clear()
         _DIGESTS.clear()

@@ -491,10 +491,13 @@ class SamplePackageResponse(ResponseModel):
 
 class BackupStatus(ResponseModel):
     """书架上「上次备份」那一行（`auto_backup.backup_status`）。`off`：没设备份文件夹，不画；`missing`：备份文件夹找不到；
-    `never`：还没备份过；`done`：`at` 是上一份的时间（UTC，`Z` 结尾）。只看备份文件夹，不碰书。"""
+    `never`：还没备份过；`done`：`at` 是上一份的时间（UTC，`Z` 结尾）。只看备份文件夹，不碰书。
+    最近一次没备成（BACKUP2 第 5 条）：`failure` 是给作者看的原因（同「立即备份」里那几句），`failedAt` 是那一刻；之后备成了两格都是空的。"""
 
     state: Literal["off", "missing", "never", "done"]
     at: str | None
+    failure: str | None = None
+    failed_at: str | None = None
 
 
 class PackageDetail(ResponseModel):

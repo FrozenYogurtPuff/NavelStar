@@ -147,8 +147,8 @@ def _shelf(client: TestClient) -> dict[str, dict[str, Any]]:
     return {one["name"]: one["backup"] for one in _ok(client.get("/packages"))["details"]}
 
 
-def _status(state: str, at: float | None = None) -> dict[str, Any]:
-    return {"state": state, "at": _iso(at) if at is not None else None}
+def _status(state: str, at: float | None = None, failure: str | None = None, failed_at: str | None = None) -> dict[str, Any]:
+    return {"state": state, "at": _iso(at) if at is not None else None, "failure": failure, "failedAt": failed_at}
 
 
 def _iso(moment: float) -> str:
@@ -895,10 +895,49 @@ def test_the_routes_are_described(client: TestClient) -> None:
     spec = client.get("/openapi.json").json()
     schemas = spec["components"]["schemas"]
     assert set(schemas["BackupRootResponse"]["properties"]) == {"backupRoot", "effective", "exists"}
-    assert set(schemas["BackupStatus"]["properties"]) == {"state", "at"}
+    assert set(schemas["BackupStatus"]["properties"]) == {"state", "at", "failure", "failedAt"}
     assert schemas["BackupStatus"]["properties"]["state"]["enum"] == ["off", "missing", "never", "done"]
     assert "backup" in schemas["PackageDetail"]["properties"]
     assert set(schemas["BackupRunItem"]["properties"]) == {"name", "title", "ok", "reason"}
     for method, path in (("get", "/settings/backup-root"), ("put", "/settings/backup-root"), ("post", "/backups/run")):
         assert method in spec["paths"][path]
 
+
+# —— 备份失败，书架上看得见（BACKUP2 第 5 条） ——
+
+
+def test_a_failed_backup_shows_on_the_shelf_until_the_next_one_succeeds(app: FastAPI, client: TestClient, tmp_path: Path, dial: Clock,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据：最近一次没备成，书架那一行照实说（原因用「立即备份」那几句，带那一刻）；上次备成的时间照旧在；过一会儿再试，备成了那一句就没了。
+    后台那一份和「立即备份」没备成都算。变异点：失败只进日志（~~书架照旧写「上次备份：…」~~）；备成了不清。"""
+    import errno
+
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    _point_at(client, folder)
+    _write(client, "备成的那一份。")
+    _look(app)
+    real = auto_backup.export_package
+
+    def full(*args: Any, **kwargs: Any) -> Path:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(auto_backup, "export_package", full)
+    dial.now = T0 + 3600
+    _write(client, "盘满了时写的。")
+    _look(app)
+    assert _shelf(client)["巡夜录.navelstar"] == _status("done", T0, "备份文件夹所在的磁盘空间不足。", _iso(T0 + 3600))
+    dial.now = T0 + 3630
+    _look(app)  # 不到 `RETRY_SECONDS`：不再试
+    assert _shelf(client)["巡夜录.navelstar"]["failedAt"] == _iso(T0 + 3600)
+
+    monkeypatch.setattr(auto_backup, "export_package", real)
+    dial.now = T0 + 3600 + auto_backup.RETRY_SECONDS
+    _look(app)
+    assert _shelf(client)["巡夜录.navelstar"] == _status("done", T0 + 3600 + auto_backup.RETRY_SECONDS)
+
+    monkeypatch.setattr(auto_backup, "export_package", full)
+    dial.now = T0 + 7200
+    ran = _ok(client.post("/backups/run"))["results"]
+    assert [(one["ok"], one["reason"]) for one in ran] == [(False, "备份文件夹所在的磁盘空间不足。")]
+    assert _shelf(client)["巡夜录.navelstar"]["failure"] == "备份文件夹所在的磁盘空间不足。"

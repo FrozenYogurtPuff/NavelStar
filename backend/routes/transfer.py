@@ -331,7 +331,7 @@ def register(app: FastAPI) -> None:
         for name in packages:
             package_path = root / name
             backup = (
-                {"state": "off", "at": None}
+                {"state": "off", "at": None, "failure": None, "failedAt": None}
                 if backups_to is None
                 else auto_backup.backup_status(package_path, backups_to, root_exists=backups_there)
             )

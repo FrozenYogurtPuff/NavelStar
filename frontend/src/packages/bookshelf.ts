@@ -28,17 +28,21 @@ export type BookDetail = {
   backup: BackupState;
 };
 
+/**
+ * `failure`（BACKUP2 第 5 条）：最近一次没备成的原因（后端 `auto_backup._reason` 那几句，同「立即备份」），之后备成了就没有。老后端不给。
+ */
 export type BackupState =
   | { state: "off" }
-  | { state: "missing" }
-  | { state: "never" }
-  | { state: "done"; at: string };
+  | { state: "missing"; failure?: string }
+  | { state: "never"; failure?: string }
+  | { state: "done"; at: string; failure?: string };
 
 function backupStateOf(value: unknown): BackupState {
   if (typeof value !== "object" || value === null) return { state: "off" };
-  const held = value as { state?: unknown; at?: unknown };
-  if (held.state === "done" && typeof held.at === "string") return { state: "done", at: held.at };
-  if (held.state === "missing" || held.state === "never") return { state: held.state };
+  const held = value as { state?: unknown; at?: unknown; failure?: unknown };
+  const failure = typeof held.failure === "string" && held.failure.trim() !== "" ? { failure: held.failure } : {};
+  if (held.state === "done" && typeof held.at === "string") return { state: "done", at: held.at, ...failure };
+  if (held.state === "missing" || held.state === "never") return { state: held.state, ...failure };
   return { state: "off" };
 }
 
@@ -152,12 +156,18 @@ function backupMoment(then: Date, now: Date): string {
  */
 export function backupLine(backup: BackupState, now: Date): string | null {
   if (backup.state === "off") return null;
+  // 备份文件夹找不到：只说这一句（没备成就是因为它，再说一遍原因是重复）。
   if (backup.state === "missing") return BACKUP_FOLDER_MISSING;
-  if (backup.state === "never") return NEVER_BACKED_UP;
+  // 最近一次没备成（BACKUP2 第 5 条）：照实说，原因去掉句末的句号接在后面；~~只进日志、照旧写「上次备份：…」~~。下一次备成就没了。
+  const failed = backup.failure === undefined ? null : backup.failure.replace(/[。.]$/u, "");
+  if (backup.state === "never") return failed === null ? NEVER_BACKED_UP : `${NEVER_BACKED_UP} · ${BACKUP_FAILED}：${failed}`;
   const then = new Date(backup.at);
   if (Number.isNaN(then.getTime())) return null;
-  return `上次备份：${backupMoment(then, now)}`;
+  const last = `上次备份：${backupMoment(then, now)}`;
+  return failed === null ? last : `${last} · 之后${BACKUP_FAILED}：${failed}`;
 }
+
+export const BACKUP_FAILED = "备份失败";
 
 export const BACKUP_FOLDER_MISSING = "备份文件夹找不到";
 export const NEVER_BACKED_UP = "还没备份过";

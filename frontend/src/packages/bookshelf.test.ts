@@ -132,4 +132,23 @@ describe("上次备份那一行（EXP-BATCH46 第 1 条）", () => {
     expect(books.map((book) => book.backup)).toEqual(["上次备份：今天 20:00", NEVER_BACKED_UP, BACKUP_FOLDER_MISSING, null]);
     expect(bookAccessibleName(books[1])).toBe(`乙，1 章 · 2 字，${NEVER_BACKED_UP}`);
   });
+
+  it("最近一次没备成照实说（BACKUP2 第 5 条）：上次备成的时间照旧在，后面接「之后备份失败：原因」；没备成过写「还没备份过 · 备份失败：原因」；找不到文件夹只说找不到", () => {
+    const at = new Date(2026, 11, 8, 21, 3).toISOString();
+    const reason = "备份文件夹所在的磁盘空间不足。";
+    expect(backupLine({ state: "done", at, failure: reason }, now)).toBe("上次备份：今天 21:03 · 之后备份失败：备份文件夹所在的磁盘空间不足");
+    expect(backupLine({ state: "never", failure: "没有写入备份文件夹的权限。" }, now)).toBe("还没备份过 · 备份失败：没有写入备份文件夹的权限");
+    expect(backupLine({ state: "missing", failure: reason }, now)).toBe(BACKUP_FOLDER_MISSING);
+    const [book] = shelfBooks(["甲.navelstar"], bookDetailsOf({
+      details: [{ name: "甲.navelstar", title: "甲", chapterCount: 1, wordCount: 2, updatedAt: null,
+        backup: { state: "done", at, failure: reason, failedAt: "2026-12-08T13:30:00Z" } }],
+    }), now);
+    expect(book.backup).toBe("上次备份：今天 21:03 · 之后备份失败：备份文件夹所在的磁盘空间不足");
+    // 下一次备成，后端不再给 `failure`（`null`）：那一句就没了。
+    const [again] = shelfBooks(["甲.navelstar"], bookDetailsOf({
+      details: [{ name: "甲.navelstar", title: "甲", chapterCount: 1, wordCount: 2, updatedAt: null,
+        backup: { state: "done", at, failure: null, failedAt: null } }],
+    }), now);
+    expect(again.backup).toBe("上次备份：今天 21:03");
+  });
 });
