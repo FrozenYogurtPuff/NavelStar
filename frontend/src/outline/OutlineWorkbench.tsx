@@ -26,7 +26,7 @@ import { DIFF_SIDE, markClass } from "../diff";
 import { startAutoScroll } from "../dragAutoScroll";
 import { ulid } from "../ids";
 import { imeComposing } from "../ime";
-import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
+import { chapterHeading, chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { liveLockLead } from "../liveMode";
 import { useLiveLock, useSession, type WriteRefusal } from "../session";
 import { elsewhereStep } from "../bookReadOnly";
@@ -270,8 +270,24 @@ function refsTag(work: Work, node: PlanNode): { text: string; full: string; deri
       ? chapterLabel(work, span.from.chapterId)
       : `${chapterLabel(work, span.from.chapterId)} – ${chapterLabel(work, span.to.chapterId)}`;
   const names = refs.spans.map(chapterOf);
-  const text = names.length > 1 ? `${names[0]} 等 ${names.length} 处` : names[0];
-  return { text, full: names.join("、"), derived: refs.derived };
+  return { text: refsShortText(work, refs.spans) ?? (names.length > 1 ? `${names[0]} 等 ${names.length} 处` : names[0]), full: names.join("、"), derived: refs.derived };
+}
+
+/**
+ * 对应正文那一枚写短（通读清单 12-22 第 18 条，单子 UIPOLISH 5）：只写章号「第 1–45 章」，悬停（`title`，`refsTag` 的 `full`）看章名。
+ * ~~「第1章 空座位与夜班收银台 – 第45章 只是暂住」~~：长章名一枚就占满一行。几处写成「第 1–3、7 章」，多过三处只写头一处「第 1–3 章 等 5 处」。
+ * 有一章认不出号（已失效的章、不在叙事次序里）交回 `null`，照旧写章名。
+ */
+function refsShortText(work: Work, spans: readonly NarrativeSpan[]): string | null {
+  const numbers = spans.map((span) => {
+    const from = chapterHeading(work, span.from.chapterId).number;
+    const to = chapterHeading(work, span.to.chapterId).number;
+    if (from === "" || to === "") return null;
+    return from === to ? from : `${from}–${to}`;
+  });
+  if (numbers.some((one) => one === null)) return null;
+  if (numbers.length > 3) return `第 ${numbers[0]} 章 等 ${numbers.length} 处`;
+  return `第 ${numbers.join("、")} 章`;
 }
 
 /** 子树跟着一起删的那几行（删的是它们的上级，`plan.node.remove` 连子树）：淡红，比删的那一行本身浅一档。是旧版那一侧（`DIFF_SIDE.removed`）。 */
@@ -957,7 +973,8 @@ function Toolbar({
           onMouseDown={keepFocus}
           onClick={onDelete}
           title={blocked ?? "删除选中的节点（连同它下面的）"}
-          className="inline-flex h-8 shrink-0 items-center rounded-xl bg-(color:--c-fbe9e5) px-3 text-[13px] font-medium text-(color:--c-b23f34) ring-1 ring-(color:--c-efc4bb) transition hover:bg-(color:--c-f7d9d2) hover:text-(color:--c-962f26) disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-(color:--c-fbe9e5)"
+          // 样子同右边详情栏那颗「删除」：不带底的红字，指上去才有一层浅红底（通读清单 12-22 第 18 条，单子 UIPOLISH 5）。~~粉底、红边框~~：同一页两颗「删除」两种样子。
+          className="inline-flex h-8 shrink-0 items-center rounded-xl px-3 text-[13px] text-(color:--c-a0524a) transition hover:bg-(color:--c-f6e3df) disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
         >
           删除
         </button>
@@ -2327,7 +2344,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         右边那一小块（添节点、设置、删除，平时透明）放不下时折到下一行（大纲窄过 520，同节点行上那几枚小签）：多了「设置」那一颗（C2 B 步）
         之后，360 宽里线名会被挤成截断。折行只在真放不下时发生，宽的时候还是一行。
       */
-      <header className={`group/line flex items-center gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0 ${grouped ? "mb-1.5 border-b border-(color:--c-e7dfd5) pb-2" : "mb-3 pb-1"}`}>
+      /*
+        ~~放不下时折到下一行（`@max-[520px]/outline:flex-wrap`）~~：一折，齿轮那一块就掉到单独一行（通读清单 12-22 第 18 条，`shots/33-plan.png`）。现在不折：线名（`min-w-0 truncate`）
+        先截，别的都不缩；窄的时候「＋ 在末尾添节点」只露「＋」（字留给读屏），给线名多让一截。
+      */
+      <header className={`group/line flex items-center gap-2 ${grouped ? "mb-1.5 border-b border-(color:--c-e7dfd5) pb-2" : "mb-3 pb-1"}`}>
         {grouped ? (
           <button
             type="button"
@@ -2347,7 +2368,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           </button>
         ) : null}
         <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: shownData(line.color) }} />
-        <h2 className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
+        <h2 title={line.title} className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
         {/*
           节点模板那一枚小签，一直摆着（作者 10-21：「故事计划里的故事线，模板还有字段在前端无法修改，只能ai改吗？这个应该前端也支持修改的。」）：
           前端本来就能改，入口是右边那颗齿轮，可它和「＋ 在末尾添节点」「×」一起平时透明、指到这一行才出来，颜色又淡，作者找不到。小签写这条线
@@ -2371,7 +2392,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             onClick={() => appendTo(line.id)}
             className={`rounded-md px-2 py-1 text-[12px] text-(color:--c-8e651f) transition hover:bg-white ${LINE_ACTION_HOVER}`}
           >
-            ＋ 在末尾添节点
+            ＋<span className="@max-[520px]/outline:sr-only"> 在末尾添节点</span>
           </button>
           {/*
             故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。**一直显示**（作者 10-21，同上那枚小签）；~~淡色~~——CONTROL 11-25 核了 10-21 原话：作者问的是模板字段前端能不能改、找不到这颗齿轮，「淡色」是当时实现的人配的，不是作者定的；默认主题对比度单（CONTRAST）换成 `--c-8d8277`（对窗口底 3.4:1）；

@@ -311,7 +311,8 @@ for (const fallback of [false, true]) {
       expect(chapterTag.width, `${width}：章名那一枚不比一行宽`).toBeLessThanOrEqual(chapterTag.row + 0.5);
       expect(chapterTag.title).toBe(`对应正文：第1章 ${LONG_CHAPTER}`);
       expect(chapterTag.ellipsis).toBe("ellipsis");
-      if (width === 1000) expect(chapterTag.cut, "窄的时候章名那一枚比一行还长：截断").toBe(true);
+      // 那一枚只写章号（UIPOLISH 5：「第 1 章」，章名悬停看）：~~窄的时候章名那一枚比一行还长、截断~~——再窄也不截。
+      expect(chapterTag.cut, `${width}：只写章号的那一枚也截了`).toBe(false);
       await shoot(page, `${name}${fallback ? "-fallback" : ""}.png`, mainLine(page));
     }
   });
