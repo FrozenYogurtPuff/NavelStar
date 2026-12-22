@@ -20,7 +20,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from fastapi import FastAPI
@@ -424,7 +424,7 @@ def test_a_full_disk_while_unpacking_leaves_nothing_behind(client: TestClient, w
         handle = real_open(path, mode, *args, **kwargs)
         if path.name == "backup.zip" and "w" in mode:
             class Full:
-                def __enter__(self) -> Full:
+                def __enter__(self) -> Self:
                     return self
 
                 def __exit__(self, *exc: object) -> None:
@@ -457,15 +457,26 @@ def test_the_backup_drive_going_away_is_reported_and_leaves_nothing(client: Test
     def unplugged(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
         handle = real_open(path, mode, *args, **kwargs)
         if path.name == "巡夜录-20261208.zip" and "r" in mode:
-            reads = {"n": 0}
-            original = handle.read
+            class Unplugged:
+                """读两块以后盘没了（I/O 错）。"""
 
-            def read(size: int = -1) -> bytes:
-                reads["n"] += 1
-                if reads["n"] > 2:
-                    raise OSError(errno.EIO, "Input/output error")
-                return bytes(original(size))
-            handle.read = read
+                reads = 0
+
+                def __enter__(self) -> Self:
+                    return self
+
+                def __exit__(self, *exc: object) -> None:
+                    handle.close()
+
+                def read(self, size: int = -1) -> bytes:
+                    self.reads += 1
+                    if self.reads > 2:
+                        raise OSError(errno.EIO, "Input/output error")
+                    return bytes(handle.read(size))
+
+                def __getattr__(self, name: str) -> Any:
+                    return getattr(handle, name)
+            return Unplugged()
         return handle
 
     monkeypatch.setattr(Path, "open", unplugged)
@@ -494,10 +505,10 @@ def test_the_final_rename_failing_on_windows_leaves_nothing(client: TestClient, 
     denied = {"left": -1}
 
     def held(source: Any, target: Any) -> None:
-        if Path(target).name.endswith(".navelstar") and Path(source).parent.name.startswith(backup_restore.STAGING_PREFIX):
-            if denied["left"] != 0:
-                denied["left"] -= 1
-                raise PermissionError(13, "Access is denied", str(target))
+        staged = Path(target).name.endswith(".navelstar") and Path(source).parent.name.startswith(backup_restore.STAGING_PREFIX)
+        if staged and denied["left"] != 0:
+            denied["left"] -= 1
+            raise PermissionError(13, "Access is denied", str(target))
         real_replace(source, target)
 
     monkeypatch.setattr(settings.os, "replace", held)
