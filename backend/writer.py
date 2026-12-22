@@ -1124,7 +1124,7 @@ async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTall
     连接断了）时 `CancelledError` 照样往外抛，请求跟着关掉；收尾（`tally.finish`）不管成没成都走。没选正文模型、用的是对话模型时，这一次真发出去的
     思考深度不记进对话那一轮的 `round_model`（`settings.sent_efforts` 只记对话模型自己的请求）。
 
-    长度断了接着写一次（见 `CUT_SENTENCES` 上面那段），算第二次调用；最后还是没写完的记在 `tally.last_cut`。"""
+    长度断了接着写一次（见 `CUT_SENTENCES` 上面那段），算第二次调用；最后还是没写完的记在 `tally.last_cut`。接着写那一次自己报错（不是取消），前面的字和它半路收到的那一截照样用，记成长度断了。"""
     from pydantic_ai import Agent
     from pydantic_ai.messages import ModelResponse
 
@@ -1135,10 +1135,10 @@ async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTall
     sent_before = len(efforts) if efforts is not None else 0
     tally.last_cut = None
 
-    async def once(prompt: str, history: list[Any] | None) -> tuple[str, str | None, list[Any]]:
+    async def once(prompt: str, history: list[Any] | None, pieces: list[str]) -> tuple[str | None, list[Any]]:
+        # 收到的字记进调用方给的 `pieces`：这一次半路抛错，已经收到的那一截调用方手上照样有（接着写那一次要用）。
         tally.start(choice)
         started = time.monotonic()
-        pieces: list[str] = []
         responses: list[Any] = []
         messages: list[Any] = []
         try:
@@ -1154,13 +1154,23 @@ async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTall
         finally:
             tally.finish(responses, round((time.monotonic() - started) * 1000))
         finish = next((one.finish_reason for one in reversed(responses) if isinstance(one, ModelResponse)), None)
-        return "".join(pieces), finish, messages
+        return finish, messages
 
     try:
-        text, finish, messages = await once(package.prompt, None)
+        first: list[str] = []
+        finish, messages = await once(package.prompt, None, first)
+        text = "".join(first)
         if finish == PROSE_CUT_LENGTH and text.strip():
-            more, finish, _ = await once(CONTINUE_PROMPT, messages)
-            text += _drop_preamble(more)
+            more: list[str] = []
+            try:
+                finish, _ = await once(CONTINUE_PROMPT, messages, more)
+            except Exception as error:  # noqa: BLE001 - 取消（CancelledError 是 BaseException）照旧往外抛，不在这里接
+                # 接着写那一次自己失败（断网、429、5xx、余额不足……，CONTROL 12-23 返修第 1 条）：~~异常直接出去，第一次写好的几千字跟着丢~~
+                # 第一次的字照样用，这一次流到一半已经收到的那一截也接上；还是算长度断了没写完。只记类型，不带正文。用量两次都在 `tally.finish` 里记了。
+                finish = PROSE_CUT_LENGTH
+                _LOG.warning("writer: continuing after the length cut failed code=%s kept_chars=%s more_chars=%s",
+                             error_code(error), len(text), sum(len(one) for one in more))
+            text += _drop_preamble("".join(more))
     finally:
         if efforts is not None:
             del efforts[sent_before:]

@@ -58,7 +58,7 @@ def _write(model: Any) -> tuple[str, WriterTally]:
     return text, tally
 
 
-def _openai(replies: list[str], seen: list[dict[str, Any]]) -> Any:
+def _openai(replies: list[Any], seen: list[dict[str, Any]]) -> Any:
     from openai import AsyncOpenAI
     from pydantic_ai.providers.openai import OpenAIProvider
 
@@ -66,7 +66,8 @@ def _openai(replies: list[str], seen: list[dict[str, Any]]) -> Any:
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(json.loads(request.content))
-        return _sse(replies[min(len(seen), len(replies)) - 1])
+        one: Any = replies[min(len(seen), len(replies)) - 1]
+        return one if isinstance(one, httpx2.Response) else _sse(one)
 
     client = AsyncOpenAI(base_url="http://pen/v1", api_key="sk-test", max_retries=0,
                          http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
@@ -127,6 +128,101 @@ def test_prose_cut_by_content_moderation_keeps_what_was_written_and_is_not_retri
     assert text == FIRST_HALF
     assert tally.last_cut == writer_module.PROSE_CUT_FILTER and len(seen) == 1
 
+
+SERVER_ERRORS: dict[str, tuple[int, dict[str, Any]]] = {
+    "openai": (500, {"error": {"message": "The server had an error while processing your request.", "type": "server_error"}}),
+    "anthropic": (500, {"type": "error", "error": {"type": "api_error", "message": "Internal server error"}}),
+    "gemini": (500, {"error": {"code": 500, "message": "An internal error has occurred.", "status": "INTERNAL"}}),
+}
+
+
+def _cut_then_500(protocol: str, seen: list[dict[str, Any]]) -> Any:
+    """第一次写到一半被长度断（FIRST_HALF），接着写那一次服务商回 500。"""
+    _, reply, cut, _, _ = PROTOCOLS[protocol]
+    status, body = SERVER_ERRORS[protocol]
+    if protocol == "openai":
+        return _openai([reply(FIRST_HALF, cut), httpx2.Response(status, json=body)], seen)
+    if protocol == "anthropic":
+        return _claude(seen, turns=[reply(FIRST_HALF, cut)], reject=lambda _: (status, body) if len(seen) == 2 else None)
+    return _fake_gemini(seen, turns=[reply(FIRST_HALF, cut)], reject=lambda _, n: (status, body) if n == 2 else None)
+
+
+@pytest.mark.parametrize("protocol", list(PROTOCOLS))
+def test_continuing_fails_with_a_server_error_and_the_first_part_is_kept(protocol: str) -> None:
+    """判据（CONTROL 12-23 返修第 1 条）：第一次长度断、接着写那一次报 500：~~异常出去、第一次写好的字跟着丢~~ 第一次的字照样交回来，记成「没写完：长度」；
+    两次请求都算（`tally.calls`，第一次的回复进了用量）。变异点：拿掉接住异常那一段。"""
+    seen: list[dict[str, Any]] = []
+    text, tally = _write(_cut_then_500(protocol, seen))
+    assert text == FIRST_HALF
+    assert tally.last_cut == writer_module.PROSE_CUT_LENGTH
+    assert len(seen) == 2 and tally.calls == 2 and len(tally.responses) == 1
+
+
+def test_continuing_breaks_mid_stream_and_both_parts_are_kept() -> None:
+    """判据：接着写那一次流到一半连接断了：第一次的字、第二次已经收到的那一截都在，接起来；记成「没写完：长度」。"""
+    received = "走到巷口，"
+
+    async def broken() -> Any:
+        yield _chunk("pen-1", {"role": "assistant", "content": received}).encode()
+        raise httpx2.ReadError("connection reset")
+
+    seen: list[dict[str, Any]] = []
+    second = httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=broken())
+    text, tally = _write(_openai([_openai_reply(FIRST_HALF, "length"), second], seen))
+    assert text == FIRST_HALF + received
+    assert tally.last_cut == writer_module.PROSE_CUT_LENGTH and len(seen) == 2 and tally.calls == 2
+
+
+def test_cancelling_while_continuing_still_stops_the_round() -> None:
+    """判据：接着写那一次被取消（作者点停止）：照旧往外抛 CancelledError，不当成没写完交回去。"""
+    class Stop(httpx2.AsyncBaseTransport):
+        def __init__(self) -> None:
+            self.count = 0
+
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            self.count += 1
+            if self.count == 1:
+                return _sse(_openai_reply(FIRST_HALF, "length"))
+            raise asyncio.CancelledError
+
+    from openai import AsyncOpenAI
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    from backend.settings import EffortRetryModel
+
+    client = AsyncOpenAI(base_url="http://pen/v1", api_key="sk-test", max_retries=0, http_client=httpx2.AsyncClient(transport=Stop()))
+    with pytest.raises(asyncio.CancelledError):
+        _write(EffortRetryModel("pen-1", provider=OpenAIProvider(openai_client=client)))
+
+
+@pytest.mark.parametrize("protocol", list(PROTOCOLS))
+def test_continuing_fails_and_the_first_part_still_goes_into_the_list_marked_and_full_auto_will_not_adopt_it(
+    protocol: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据（从交接到清单，三种协议的正文模型各一条）：批准那一轮正文模型第一次长度断、接着写那一次报 500——清单里有第一次的全文，卡上写
+    「正文未写完：已达到模型的输出长度上限。」，回给对话模型的那一句也写了；全自动拍「采纳」后端挡下。"""
+    book = make_book(tmp_path)
+    _settings()
+    seen: list[dict[str, Any]] = []
+    model = _cut_then_500(protocol, seen)
+    monkeypatch.setattr(writer_module, "choose_writer", lambda *_: WriterChoice(
+        model=model, effort=None, profile_name="甲", model_name="m", uses_chat_model=False))
+    providers = Providers([[("draft_handoff", _handoff())], "交接单起草好了，请看一眼。", "写好了，请看。"], [])
+    providers.install(monkeypatch)
+    _post(book, run="run-1")
+    drafted = _results(book, "draft_handoff")[0]
+    _post(book, APPROVE, run="run-2", approve={"id": drafted["handoff_id"], "version": drafted["version"]})
+    assert len(seen) == 2
+
+    [result] = _results(book, "write_prose")
+    sentence = CUT_SENTENCES[writer_module.PROSE_CUT_LENGTH]
+    assert result["incomplete"] == {"reason": "length", "message": sentence} and result["message"].endswith(sentence)
+    [item] = list_thread_items(book, THREAD)
+    assert item["status"] == "pending" and item["rationale"].endswith(sentence)
+    assert FIRST_HALF in item["payload"]["text"]
+    decided = auto_step.adopt_on_backend(str(book), THREAD, [{"itemId": item["id"], "decision": "adopt"}], [], None)
+    assert decided[item["id"]]["outcome"] == "refused" and decided[item["id"]]["code"] == auto_step.PROSE_INCOMPLETE
+    assert list_thread_items(book, THREAD)[0]["status"] == "pending"
 
 class CutProviders(Providers):
     """正文模型每一次都被长度断（OpenAI 那一路）。"""
