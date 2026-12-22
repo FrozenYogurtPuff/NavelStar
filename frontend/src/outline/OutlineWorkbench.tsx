@@ -2464,9 +2464,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             disabled={session.bookElsewhere}
             title={session.bookElsewhere ? elsewhereStep("添节点") : undefined}
             onClick={() => appendTo(line.id)}
+            // 名字写死（窄的时候只露「＋」，读屏照旧念全）：两段字拼起来的名字各家算法不一（jsdom 就拼不出中间那个空格）。
+            aria-label="＋ 在末尾添节点"
             className={`rounded-md px-2 py-1 text-[12px] text-(color:--c-8e651f) transition hover:bg-white ${LINE_ACTION_HOVER}`}
           >
-            ＋<span className="@max-[520px]/outline:sr-only"> 在末尾添节点</span>
+            ＋<span aria-hidden="true" className="@max-[520px]/outline:hidden"> 在末尾添节点</span>
           </button>
           {/*
             故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。**一直显示**（作者 10-21，同上那枚小签）；~~淡色~~——CONTROL 11-25 核了 10-21 原话：作者问的是模板字段前端能不能改、找不到这颗齿轮，「淡色」是当时实现的人配的，不是作者定的；默认主题对比度单（CONTRAST）换成 `--c-8d8277`（对窗口底 3.4:1）；

@@ -3023,7 +3023,8 @@ describe("创作页箭头收口", () => {
 
     const badge = screen.getByRole("button", { name: /^当前故事时间：/ });
     const chevronClass = () => {
-      const drawn = badge.querySelector("svg");
+      // 徽章打头那颗钟也是画的了（`clock`，UIPOLISH 2，带 `data-icon`）：认不带 `data-icon` 的那一颗（`Chevron`）。
+      const drawn = badge.querySelector("svg:not([data-icon])");
       if (!drawn) throw new Error("时间徽章上没有画出 chevron");
       return drawn.getAttribute("class") ?? "";
     };
