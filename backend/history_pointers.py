@@ -216,7 +216,7 @@ def _read_tools() -> frozenset[str]:
 
 def skill_reads_to_keep(rounds: Sequence[Sequence[Any]]) -> frozenset[str]:
     """重发的这几轮里，哪几次 `read_skill` 的回包留全文（`tool_call_id`）：从最近一轮往前看，同一个技能（名字 + path）只留最近一次读成的那份，
-    留着的加起来不超过 `SKILL_KEEP_CHARS`（照发给模型的那样数字），放不下的（连同更早的）换指针。只看这几轮自己的内容：同一份历史每次一样。"""
+    留着的加起来不超过 `SKILL_KEEP_CHARS`（照发给模型的那样数字）：放不下的那一份换指针，再往前看，更早的里头还放得下的（短的）照留（CONTROL 12-23 返修第 2 条：~~放不下的连同更早的都换指针~~ 是说明写错了，做法一直是这样）。只看这几轮自己的内容：同一份历史每次一样。"""
     from pydantic_ai.messages import ModelRequest, ToolCallPart, ToolReturnPart
 
     keep: list[str] = []
