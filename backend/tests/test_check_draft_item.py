@@ -15,8 +15,12 @@ THREAD = "t-check"
 
 def _ctx(book: Path, thread: str = THREAD) -> Any:
     calls: list[tuple[str, dict[str, Any]]] = []
-    deps = SimpleNamespace(package=str(book), thread_id=thread, work=load_work(book), now_time_id=None,
-                           call=lambda name, args, result: calls.append((name, args)) or result)
+
+    def call(name: str, args: dict[str, Any], result: Any) -> Any:
+        calls.append((name, args))
+        return result
+
+    deps = SimpleNamespace(package=str(book), thread_id=thread, work=load_work(book), now_time_id=None, call=call)
     return SimpleNamespace(deps=deps), calls
 
 
