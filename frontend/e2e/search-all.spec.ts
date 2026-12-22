@@ -124,19 +124,21 @@ test("搜「旧案」：故事线、时间轴、写作守则、笔记都在结�
   await expect(searchBox(page)).toBeFocused();
   await page.keyboard.type("旧案");
   const list = results(page);
-  // 次序是后端的：老六类之后，故事线 → 时间轴 → 写作守则 → 笔记。两张笔记按最后修改时间倒序，开页前连着建的两张可能同一刻，只比是哪两张。
+  // 次序是后端的（FINDWRITE 第 1 节起按类分组）：名字对得上的那几类在前——故事线「北衙旧案」、笔记「北衙旧案的线头」（第一行是笔记的名字）——
+  // 一类里名字对得上的在前；再是时间轴、写作守则。~~老六类之后，故事线 → 时间轴 → 写作守则 → 笔记~~。
   const labels = () => list.getByRole("button").evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));
   await expect.poll(async () => (await labels()).length).toBe(6);
-  const shown = await labels();
-  expect(shown.slice(0, 4)).toEqual([
+  expect(await labels()).toEqual([
     "打开故事线「北衙旧案」的线名",
     "打开故事线「北衙旧案」的作用描述",
+    "打开笔记「北衙旧案的线头」的正文",
+    "打开笔记「程录事」的正文",
     "打开时间轴「三年前」的说明",
     "打开写作守则「旧案的线索每章最多露一处」的正文",
   ]);
+  expect(await list.locator("[data-search-group] > h3").allTextContents()).toEqual(["故事线", "笔记", "时间轴", "写作守则"]);
   // 时间点在文件夹里：那一行底下写着「入司之前 / 三年前」。
   await expect(list.getByRole("button", { name: "打开时间轴「三年前」的说明" })).toContainText("入司之前 / 三年前");
-  expect([...shown.slice(4)].sort()).toEqual(["打开笔记「北衙旧案的线头」的正文", "打开笔记「程录事」的正文"].sort());
   // 笔记在文件夹里：那一行底下写着「伏笔 / 北衙旧案的线头」。
   await expect(list.getByRole("button", { name: "打开笔记「北衙旧案的线头」的正文" })).toContainText("伏笔 / 北衙旧案的线头");
   await page.mouse.move(2, 2);
