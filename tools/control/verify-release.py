@@ -1,4 +1,4 @@
-"""核一份出包：python3 verify-release.py <发布目录> <sha7>。只读。"""
+"""核一份出包：python3 verify-release.py <发布目录> <sha7>。只读。全部对得上以 0 退出，有一处不对（或者一个包都没有）以 1 退出。"""
 import os
 import re
 import sys
@@ -28,8 +28,11 @@ TARGETS = ("windows-x64", "macos-arm64", "macos-x64")
 # 要和出包目录里那份逐字节相同（publish 贴到 GitHub 上的就是目录里那份）。12-09 以前拼的包没有它，拿这个脚本再核会报不对。
 notes_here = rel / "CHANGELOG.md"
 notes_bytes = notes_here.read_bytes() if notes_here.is_file() else None
-bad = 0
-for z in sorted(rel.glob("NavelStar-*.zip")):
+packages = sorted(rel.glob("NavelStar-*.zip"))
+bad = 0 if packages else 1
+if not packages:
+    print(f"{rel} 里一个 NavelStar-*.zip 都没有 -> !! 不对")
+for z in packages:
     signed = "老布局"
     with zipfile.ZipFile(z) as a:
         crc = a.testzip()
@@ -96,4 +99,6 @@ for d in sorted(p for p in logs.iterdir() if p.is_dir() and p.name.startswith("s
     tb = [p.name for p in d.rglob("*") if p.is_file() and b"Traceback" in p.read_bytes()]
     bad += (not opened) or bool(tb)
     print(f"{d.name}: browser-opened={opened} Traceback={tb or '无'}")
+# 12-22 起不对就以 1 退出：原来只打一行「不对」、照样以 0 退出，出包脚本接着往下走。
 print("全部 OK" if not bad else f"!! {bad} 处不对")
+sys.exit(1 if bad else 0)
