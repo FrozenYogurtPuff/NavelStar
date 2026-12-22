@@ -288,7 +288,9 @@ function summaryOf(
     */
     case "check_draft": {
       const chapter = typeof args.chapter_id === "string" && args.chapter_id !== "" ? chapterName(args.chapter_id, lookupChapterName) : "当前章";
-      const draft = typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文";
+      // 查的是提议列表里那一条（`item_id`，AITRUST 第 6 条）：不给正文、后端自己取字，~~写成「无正文」~~；编号不印（作者 10-15）。
+      const fromItem = typeof args.item_id === "string" && args.item_id !== "";
+      const draft = typeof args.draft_text === "string" && args.draft_text !== "" ? args.draft_text.slice(0, 8) : fromItem ? "提议里的那一段" : "无正文";
       const at = typeof args.at === "string" && args.at !== "" ? timePointLabel(args.at, lookupTimePointTitle) : "此刻";
       const cardIds = Array.isArray(args.card_ids) ? args.card_ids.filter((one): one is string => typeof one === "string" && one !== "") : [];
       const cards =

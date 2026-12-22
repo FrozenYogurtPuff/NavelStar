@@ -2524,6 +2524,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   };
 
   const PARAM_NOT_IN_SENTENCE: Record<string, Record<string, string>> = {
+    check_draft: {
+      item_id: "提议的 id：抬头不印编号（作者 10-15），只说查的是「提议里的那一段」（下面单有一条）；换一个 id 这句话不变。",
+    },
     draft_handoff: HANDOFF_NOT_IN_SENTENCE,
     write_prose: {
       ...HANDOFF_NOT_IN_SENTENCE,
@@ -2928,6 +2931,13 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     for (const name of NO_PARAMETERS) {
       expect(contract[name], `${name} 点名说没有参数，可合同里它有参数或者不在了`).toEqual([]);
     }
+  });
+
+  // 变异点：不认 `item_id`，查提议里那一段时写成「无正文」（AITRUST 第 6 条加的参数，12-23 整门槛红出来的）。
+  it("check_draft 给的是提议编号：说「提议里的那一段」，不印编号、不说「无正文」；给了正文照旧印开头几个字", () => {
+    expect(summaryOf("check_draft", { chapter_id: "c1", item_id: "7ee885d1-4599" })).toMatch(/的草稿（提议里的那一段 · 此刻）$/);
+    expect(summaryOf("check_draft", { chapter_id: "c1", draft_text: "沈砚推门出去，雨还没停" })).toMatch(/的草稿（沈砚推门出去，雨 · 此刻）$/);
+    expect(summaryOf("check_draft", { chapter_id: "c1" })).toMatch(/的草稿（无正文 · 此刻）$/);
   });
 
   it("甲 · 合同里的每个参数都得对句子有影响 —— 后端改一个参数名，这里就红", () => {
