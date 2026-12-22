@@ -25,7 +25,7 @@
   **不带模型设置和密钥**（这个文件夹多半在网盘里）。调试页那几张记录表导出一律清空（`DEBUG_RECORD_TABLES`），备份也一样。
   zip 的注释（`_note`）里记备的时候的指纹——「上次备到哪儿」就记在备份自己身上，**不写进书**。
 - **文件名**：`<子文件夹名>/<子文件夹名>-<年月日>.zip`。「年月日」按这台机器的本地日历（`history.LOCAL_ZONE`，同「当天第一次改动前」）。
-  同一天的反复覆盖；先写 `<文件名>.tmp` 再换名，网盘不会同步到半个文件。
+  同一天的反复覆盖；先写 `<文件名>.tmp` 再换名（`settings._replace_retrying`：Windows 上杀毒、网盘占着那一下会失败），网盘不会同步到半个文件。
 - **保留**（`prune`）：最近 7 天每天一份；更早的按本地日历的周（周一到周日）每周留最新那一份，留最近 8 周；更老的删。**只删认得的文件名**
   （`<子文件夹名>-<8 位数字>.zip`，和换名前没写完的 `….zip.tmp`），文件夹里别的东西一律不碰。
 - **上次备份时间**：从子文件夹里最新一份 zip 的修改时间推出来（写完时把修改时间设成备份那一刻）。**晚于现在的不拿来算间隔**（时钟快过一次，
@@ -382,7 +382,10 @@ def _write_backup(package: str | Path, root: Path) -> Path:
     """备一份（调用方拿着这本书的锁）。先记下指纹、挑好子文件夹，再导出到临时文件、拷成 `.tmp`、写注释、落盘、改修改时间、换名，最后按保留那几档删。
 
     指纹在导出**之前**记：导出那一下作者又写了一笔，备份里可能已经有它，注释里记的还是之前的——下一次看会再备一份，宁可多备、不会漏。
+    落盘用读写方式打开（Windows 上只读句柄 `os.fsync` 会报错）。
     """
+    from .settings import _replace_retrying
+
     key = _key(package)
     noted = fingerprint(key)
     now = clock()
@@ -399,10 +402,10 @@ def _write_backup(package: str | Path, root: Path) -> Path:
         note = {"format": NOTE_FORMAT, "version": 1, "fingerprint": noted}
         with zipfile.ZipFile(partial, "a") as archive:
             archive.comment = json.dumps(note, ensure_ascii=False).encode("utf-8")
-        with open(partial, "rb") as handle:
+        with open(partial, "r+b") as handle:
             os.fsync(handle.fileno())
         os.utime(partial, (now, now))
-        os.replace(partial, final)
+        _replace_retrying(partial, final)
     finally:
         artifact.unlink(missing_ok=True)
         partial.unlink(missing_ok=True)

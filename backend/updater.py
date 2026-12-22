@@ -215,7 +215,25 @@ def _write_atomic(path: Path, data: bytes) -> None:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    replace_file(temporary, path)
+
+
+FILE_REPLACE_ATTEMPTS = 10
+FILE_REPLACE_RETRY_SECONDS = 0.05
+
+
+def replace_file(source: Path, target: Path) -> None:
+    """``os.replace`` 一个文件；Windows 上目标正被别人开着（杀毒、网盘、作者开着的记事本）会 PermissionError，通常一眨眼就放开：
+    隔 50ms 再试，共 10 次，还不行才抛（同 `settings._replace_retrying`；这里不 import settings：启动器在导入 app 之前就用它，
+    BACKUP2 第 3 条「同类写法全仓库再找一遍」）。"""
+    for attempt in range(1, FILE_REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == FILE_REPLACE_ATTEMPTS:
+                raise
+            time.sleep(FILE_REPLACE_RETRY_SECONDS)
 
 
 def _line_end() -> str:
@@ -641,7 +659,7 @@ def _swap_outside(layout: Layout, package: Path, inspection: manifests.Inspectio
             fresh.write_bytes(data)
             if sys.platform != "win32":
                 fresh.chmod(entry.mode)
-            os.replace(fresh, live)  # 换掉的是文件名指向的那一份：正在跑的启动脚本早把整段读进去了
+            replace_file(fresh, live)  # 换掉的是文件名指向的那一份：正在跑的启动脚本早把整段读进去了
 
 
 # --------------------------------------------------------------------------- 试跑
@@ -812,7 +830,7 @@ def _rollback(layout: Layout, say: Say) -> int:
     saved = layout.versions / TRYING_OUTSIDE
     if saved.is_dir():
         for kept in saved.iterdir():
-            os.replace(kept, layout.home / kept.name)
+            (_replace_dir if kept.is_dir() else replace_file)(kept, layout.home / kept.name)
     if trying.to_version and trying.to_version != layout.version:
         _remove(layout.versions / trying.to_version)
     if trying.package:

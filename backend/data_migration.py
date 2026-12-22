@@ -51,6 +51,7 @@ from .release_manifest import CHANGELOG_NAME
 from .settings import (
     LOCAL_SETTINGS_KEYS,
     USER_SETTINGS_VERSION,
+    _replace_retrying,
     adopt_imported_settings,
     app_data_dir,
     app_root,
@@ -813,7 +814,7 @@ def _write_backup(data: Path, token: str) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
         _write_export(partial)
         _verify(partial, _staging_root() / f"migration-check-{token}")
-        os.replace(partial, final)
+        _replace_retrying(partial, final)
     except MigrationRefused as exc:
         partial.unlink(missing_ok=True)
         raise MigrationRefused(500, "backup_failed", f"没能先把现在的数据另存一份（{exc.detail}），这次导入什么都没动。") from exc
