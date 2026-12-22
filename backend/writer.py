@@ -240,6 +240,8 @@ class WriterTally:
     writing: bool = False
     chars: int = 0
     streaming: Any | None = None
+    # 最近这一次交接写回来的正文是不是没写完（AITRUST 第 2 条，`stream_prose`）：`length` / `content_filter`，写完了是 `None`。
+    last_cut: str | None = None
 
     def start(self, choice: WriterChoice) -> None:
         self.calls += 1
@@ -1088,6 +1090,31 @@ def clean_prose(text: str) -> str:
     return unmarked(body).strip()
 
 
+# 正文没写完（AITRUST 第 2 条，作者 12-22「全部修改。」）：~~没有一处看 finish_reason~~——因为长度上限、内容拦截断掉的正文照样当完整的一段进清单。
+# 三种协议的断法 pydantic-ai 都归成同一个 `finish_reason`：OpenAI / DeepSeek / 通义 `length`、`content_filter`，Anthropic `max_tokens` → length、
+# `refusal` → content_filter，Gemini `MAX_TOKENS` → length、`SAFETY` 那几种 → content_filter（出处见 AITRUST 报告第 5 节）。
+# 长度断了：从断口接着写一次（`CONTINUE_PROMPT`，前一次的回复原样带在历史里），接上去；还是没写完，已经写出来的字一个不丢，照样进清单，卡上、回给对话模型的都写明
+# （`CUT_SENTENCES`）。内容被拦不接着写（同样的东西再发一次还是拦）。
+PROSE_CUT_LENGTH = "length"
+PROSE_CUT_FILTER = "content_filter"
+CUT_SENTENCES: dict[str, str] = {
+    PROSE_CUT_LENGTH: "正文未写完：已达到模型的输出长度上限。",
+    PROSE_CUT_FILTER: "正文未写完：服务商的内容审核拦截了后面的内容。",
+}
+CONTINUE_PROMPT = "上面这一段写到一半被输出长度上限截断了。从最后一个字接着往下写，直接接上，不要重复已经写出的字，不要开场白、不要解释。"
+
+
+def _drop_preamble(text: str) -> str:
+    """接着写回来的那一截，第一行是单独一行的开场白（「好的，接着写：」）就去掉；不是单独一行的不动（可能就是正文接着的半句）。"""
+    first, newline, rest = text.lstrip("\n").partition("\n")
+    line = first.strip()
+    if newline and len(line) <= PREAMBLE_MAX and not any(mark in line for mark in _QUOTES) and (
+        line.endswith(("：", ":")) or line.startswith(PREAMBLE_STARTS)
+    ):
+        return rest
+    return text
+
+
 async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTally,
                        on_progress: Callable[[bool], Awaitable[None]]) -> str:
     """调正文模型写这一段，流式收字。不带工具，输出是文字。开写那一下报一次进行中那一行（`on_progress(True)`，`writing` 是真的），之后每收一块
@@ -1095,32 +1122,50 @@ async def stream_prose(choice: WriterChoice, package: Package, tally: WriterTall
 
     正文模型那一次流式请求交到 `tally.streaming`（`settings.live_stream_sink`，盖住对话那一轮挂的那一个：对话模型的 `usage` 不算它）。被取消（作者点停止、
     连接断了）时 `CancelledError` 照样往外抛，请求跟着关掉；收尾（`tally.finish`）不管成没成都走。没选正文模型、用的是对话模型时，这一次真发出去的
-    思考深度不记进对话那一轮的 `round_model`（`settings.sent_efforts` 只记对话模型自己的请求）。"""
+    思考深度不记进对话那一轮的 `round_model`（`settings.sent_efforts` 只记对话模型自己的请求）。
+
+    长度断了接着写一次（见 `CUT_SENTENCES` 上面那段），算第二次调用；最后还是没写完的记在 `tally.last_cut`。"""
     from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse
 
     from .organizer import model_settings
 
     writer = Agent(choice.model, instructions=package.system, output_type=str, retries=0)
     efforts = choice.model.__dict__.setdefault("sent_efforts", []) if choice.uses_chat_model else None
     sent_before = len(efforts) if efforts is not None else 0
-    tally.start(choice)
-    started = time.monotonic()
-    pieces: list[str] = []
-    responses: list[Any] = []
+    tally.last_cut = None
+
+    async def once(prompt: str, history: list[Any] | None) -> tuple[str, str | None, list[Any]]:
+        tally.start(choice)
+        started = time.monotonic()
+        pieces: list[str] = []
+        responses: list[Any] = []
+        messages: list[Any] = []
+        try:
+            await on_progress(True)
+            with _settings.live_stream_sink(lambda streamed: setattr(tally, "streaming", streamed)):
+                async with writer.run_stream(prompt, message_history=history, model_settings=model_settings(choice.effort)) as result:
+                    async for delta in result.stream_text(delta=True, debounce_by=None):
+                        pieces.append(delta)
+                        tally.chars += len(delta)
+                        await on_progress(False)
+                    responses = list(result.new_messages())
+                    messages = list(result.all_messages())
+        finally:
+            tally.finish(responses, round((time.monotonic() - started) * 1000))
+        finish = next((one.finish_reason for one in reversed(responses) if isinstance(one, ModelResponse)), None)
+        return "".join(pieces), finish, messages
+
     try:
-        await on_progress(True)
-        with _settings.live_stream_sink(lambda streamed: setattr(tally, "streaming", streamed)):
-            async with writer.run_stream(package.prompt, model_settings=model_settings(choice.effort)) as result:
-                async for delta in result.stream_text(delta=True, debounce_by=None):
-                    pieces.append(delta)
-                    tally.chars += len(delta)
-                    await on_progress(False)
-                responses = list(result.new_messages())
+        text, finish, messages = await once(package.prompt, None)
+        if finish == PROSE_CUT_LENGTH and text.strip():
+            more, finish, _ = await once(CONTINUE_PROMPT, messages)
+            text += _drop_preamble(more)
     finally:
         if efforts is not None:
             del efforts[sent_before:]
-        tally.finish(responses, round((time.monotonic() - started) * 1000))
-    return "".join(pieces)
+    tally.last_cut = finish if finish in CUT_SENTENCES else None
+    return text
 
 
 def log_handoff(thread_id: str, round_id: str, package: Package, prose_chars: int | None, seconds: float,

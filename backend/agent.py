@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
@@ -2712,8 +2712,13 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         return {"error": code, "message": writer_module.error_sentence(code) + writer_module.NOT_WRITTEN}, None
     # 段号标记（`[N] `）照着前后文抄进了正文：~~不记、正文留在交接单上~~ 摘掉再记（`clean_prose` 摘的，单子 order-be-writer-auto-resolve；标记照旧
     # 漏不进书里，单子 order-be-paragraph-markers）。
-    return {"writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
-            "package": package.sizes()}, prose
+    written: dict[str, Any] = {"writer": {"profileName": choice.profile_name, "model": choice.model_name, "usesChatModel": choice.uses_chat_model},
+                               "package": package.sizes()}
+    # 没写完（AITRUST 第 2 条，`writer.stream_prose` 已经接着写过一次）：已经写出来的字照样进清单，回包、卡上都写明（`_record_written`）。
+    cut = deps.writer.last_cut
+    if cut is not None:
+        written["incomplete"] = {"reason": cut, "message": writer_module.CUT_SENTENCES[cut]}
+    return written, prose
 
 
 async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, Any], written: dict[str, Any], prose: str) -> dict[str, Any]:
@@ -2725,7 +2730,12 @@ async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, 
     from . import writer as writer_module
 
     handoff_id = approval.handoff_id
-    recorded = await asyncio.to_thread(_record_prose, deps, approval.handoff, prose)
+    # 没写完的（AITRUST 第 2 条）：卡上的理由末尾写明那一句，作者看得见；能照常改、照常用，由作者定。
+    incomplete = written.get("incomplete")
+    sentence = str(incomplete["message"]) if isinstance(incomplete, dict) else ""
+    handoff = approval.handoff if not sentence else replace(
+        approval.handoff, rationale=writer_module.with_note(approval.handoff.rationale, sentence))
+    recorded = await asyncio.to_thread(_record_prose, deps, handoff, prose)
     if "error" in recorded:
         # 写的这一阵段落锁了、那一章没了、换成了只读……：记不进去，正文照样留在交接单上，~~直接丢~~（单子 order-be-keep-unrecorded-prose）。~~书改了、
         # 位置对不上~~：对着现在的书放（`writer.record_prose`），不再走这里。
@@ -2737,8 +2747,11 @@ async def _record_written(deps: AgentDeps, approval: _Approval, args: dict[str, 
         result = {"error": str(recorded["error"]), "message": UNRECORDED_LINE.format(chars=manuscript_character_count(prose), reason=reason, id=handoff_id),
                   "handoff_id": handoff_id, "unrecorded": True}
     else:
-        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(recorded["item"]["id"]))
+        cut = str(incomplete["reason"]) if isinstance(incomplete, dict) else None
+        await asyncio.to_thread(handoff_store.finish_writing, deps.package, handoff_id, str(recorded["item"]["id"]), cut)
         result = {**recorded, "prose": prose, **written}
+        if sentence:
+            result["message"] = f"{recorded['message']}{sentence}"
     return deps.call("write_prose", args, result)
 
 

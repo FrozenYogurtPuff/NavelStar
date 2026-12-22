@@ -432,6 +432,10 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
     return {"runId": run_id, "step": step, "decisions": answered, "dropped": dropped, "next": next_step}
 
 
+PROSE_INCOMPLETE = "prose_incomplete"
+PROSE_INCOMPLETE_WHY = "这一段正文没写完，全自动模式不采纳，留给作者定。"
+
+
 def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[str, Any]], pending: Sequence[Mapping[str, Any]],
                      still_open: Callable[[], bool] | None, adopted: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """替身拍了「采纳」的每一条都在回包之前直接在后端做（全部 69 类收官，order-adopt-b6；老库未知类由 `adopt_items` 立即回 `not_on_backend`）：
@@ -439,11 +443,16 @@ def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[s
 
     `adopted`：每写成一条就把它的 id 加进去（作者点了停止时 `auto_stop.stop` 回的就是这一份，`Flight.adopted`）。"""
     from . import adopt as adopt_module
+    from . import handoff_store
 
     del pending
     mine = [str(one["itemId"]) for one in decisions if one["decision"] == "adopt"]
     done: dict[str, dict[str, Any]] = {}
     for index, item_id in enumerate(mine):
+        # 交接写回来、没写完的那一段（AITRUST 第 2 条）：全自动模式不采纳，留给作者定（后端自己挡，不只写在提示词里）。
+        if handoff_store.prose_cut_of(package, item_id) is not None:
+            done[item_id] = adopt_module.AdoptOne(item_id=item_id, outcome="refused", code=PROSE_INCOMPLETE, why=PROSE_INCOMPLETE_WHY).public()
+            continue
         outcome = adopt_module.adopt_items(package, thread_id, [item_id], by="auto", batch=mine[index:], still_open=still_open)
         done[item_id] = outcome.results[0].public()
         if adopted is not None and outcome.results[0].outcome == "adopted":

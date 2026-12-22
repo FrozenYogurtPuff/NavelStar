@@ -139,6 +139,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         _add_column(conn, "handoff", "approved_by", "TEXT")
         # 正文模型写好了、加入提议列表失败时那一份正文（单子 order-be-keep-unrecorded-prose）：同 `approved_by`，只加一列、不升版本号，旧的几张是空的。
         _add_column(conn, "handoff", "unrecorded_prose", "TEXT")
+        # 写回来的正文没写完（AITRUST 第 2 条，`writer.CUT_SENTENCES` 的键：length / content_filter）：全自动模式不采纳它那一条（`auto_step.adopt_on_backend`）。同上只加一列。
+        _add_column(conn, "handoff", "prose_cut", "TEXT")
     # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
     if "round_persona" in tables:
         _add_column(conn, "round_persona", "failure_reason", "TEXT")
@@ -319,7 +321,7 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           handoff_json TEXT NOT NULL, author_words_json TEXT NOT NULL,
           proposal_item_id TEXT, last_error TEXT,
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-          approved_by TEXT, unrecorded_prose TEXT
+          approved_by TEXT, unrecorded_prose TEXT, prose_cut TEXT
         );
         -- 三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes）：整本书一个档，替掉 `global_lock` 那一格的意思（`read_ai_mode`）。
         -- 至多一行（id = 1）：`mode` 是 readonly（只读锁定）/ review（允许修改·复核）/ continuous（允许修改·连贯）；`edit_mode` 是上一次选的
