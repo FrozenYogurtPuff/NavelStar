@@ -68,7 +68,7 @@ function json(status: number, body: unknown): Response {
  * 读得回来，下一次探测的答复也跟着变。形状照 `modelHotRefresh.test.tsx` 那份（理由也同：固定响应桩下「保存之后后端
  * 的说法变了」根本没发生过，告示消失只可能是别的原因）。
  *
- * `configured: true` 起手就是配好了的（探测回 400，`probeModel` 据此判成能说话）。
+ * `configured: true` 起手就是配好了的（探测 `GET /agent/model-status` 回 200，`probeModel` 据此判成能说话）。
  */
 function stubBook({ configured: initiallyConfigured = false }: { configured?: boolean } = {}) {
   /** 真的出门了几条**对话**请求（探测那一次不算：它的请求体是空的）。 */
@@ -137,15 +137,14 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
       // 目录：`/agent/threads` 后面**没有**那一道斜杠。这本书一条协作记录都没有。
       if (url.endsWith("/agent/threads")) return json(200, []);
       if (url.includes("/agent/threads/")) return json(200, { rounds: [] });
+      if (url.includes("/agent/model-status")) {
+        // 探模型配没配（BACKUP2：只读的 GET；~~空请求体的 POST /agent/chat~~）。
+        return configured() ? json(200, { configured: true }) : json(503, { error: "model_not_configured", detail: "未配置模型" });
+      }
       if (url.includes("/agent/chat")) {
-        // 空请求体那一次是探测。带请求体的对话这几条里一次都不该有。
-        if (raw !== null) {
-          sent.chat += 1;
-          return json(500, { detail: "这几条里不该有对话请求" });
-        }
-        return configured()
-          ? json(400, { detail: "request body must be non-empty JSON" })
-          : json(503, { error: "model_not_configured", detail: "未配置模型" });
+        // 对话这几条里一次都不该有。
+        sent.chat += 1;
+        return json(500, { detail: "这几条里不该有对话请求" });
       }
       if (url.endsWith("/change-sets") || url.endsWith("/change-items")) return json(200, []);
       return json(200, { revision: 1 });

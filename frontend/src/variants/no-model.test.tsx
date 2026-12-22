@@ -20,7 +20,7 @@ import { railButton } from "./railTestKit";
  * 所以这里一样一条。每一条都**先等「对话暂时停用」那张告示出来**：没有这一句，下面那几样
  * 「照常」就是在一台配好了模型的机器上照常，什么都没问。
  *
- * 「没配」是两处一起说的，和真机上一样：探测（那次空请求体的 `POST /agent/chat`）回
+ * 「没配」是两处一起说的，和真机上一样：探测（`GET /agent/model-status`，~~那次空请求体的 `POST /agent/chat`~~）回
  * `503 model_not_configured`，`GET /settings/model` 回的这本书的模型是 `null`、
  * `modelStatus.usable` 是假。哪一处被人拿去当「灰掉入口」的依据，这里都接得住。
  *
@@ -77,11 +77,13 @@ function stubNoModel(): Call[] {
       const body = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body });
 
+      if (url.endsWith("/agent/model-status")) {
+        // 探模型配没配（BACKUP2：只读的 GET；~~空请求体的 POST /agent/chat~~）：没配模型。
+        return json(503, { error: "model_not_configured", detail: "未配置模型" });
+      }
       if (url.endsWith("/agent/chat")) {
-        // 空请求体那一次是探测：没配模型。带请求体的对话这几条里一次都不该有。
-        return body === null
-          ? json(503, { error: "model_not_configured", detail: "未配置模型" })
-          : json(500, { detail: "没配模型的时候不该有对话请求" });
+        // 对话这几条里一次都不该有。
+        return json(500, { detail: "没配模型的时候不该有对话请求" });
       }
       if (url.includes("/agent/threads/")) return json(200, { rounds: [] });
       if (url.endsWith("/settings/model")) return json(200, NO_MODEL_SETTINGS);

@@ -242,12 +242,11 @@ function stubBackend(options: BackendOptions = {}): Call[] {
       if (url.includes("/agent/threads/")) {
         return (options.stored ?? (() => json(404, { detail: "Not Found" })))();
       }
+      if (url.includes("/agent/model-status")) {
+        // 探模型配没配（BACKUP2：只读的 GET；~~空请求体的 POST /agent/chat~~）。
+        return (options.probe ?? (() => json(200, { configured: true })))();
+      }
       if (url.includes("/agent/chat")) {
-        const body = init?.body;
-        if (body === undefined || body === null) {
-          // 空请求体 —— 探测。
-          return (options.probe ?? (() => json(400, { detail: "request body must be non-empty JSON" })))();
-        }
         const threadId = (init?.headers as Record<string, string>)["x-agent-thread-id"];
         return (options.chat ?? oneRoundStream)(threadId);
       }

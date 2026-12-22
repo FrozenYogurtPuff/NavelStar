@@ -35,6 +35,7 @@ from ..response_models import (
     IndexedNameList,
     LedgerThreadList,
     McpRefusedCall,
+    ModelStatusResponse,
     OpenThreadState,
     OrganizerChapters,
     OrganizerStatus,
@@ -994,6 +995,15 @@ def register(app: FastAPI) -> None:
         chosen = selected_package(package)
         rebuild(chosen)
         return organizer_status(chosen, app.state.organizer.worker_for(chosen))
+
+    # 页面探模型配没配（BACKUP2 第 2 条，`agent.model_readiness`）：只读的 GET，不碰书、不打点、不算写入。~~空的 `POST /agent/chat`~~：
+    # 那条标着打点，打开书就多一份「当天第一次改动前」。配好了 200，没配 / 暂时用不了 503（回包同 `/agent/chat`，前端的话一字不变）。
+    @app.get("/agent/model-status", response_model=None, responses={200: {"model": ModelStatusResponse}})
+    def get_agent_model_status(package: str | None = None) -> Any:
+        refusal = _agent.model_readiness(str(selected_package(package)))
+        if refusal is not None:
+            return JSONResponse(status_code=503, content=refusal)
+        return {"configured": True}
 
     @app.post("/agent/chat", response_model=None, responses={409: {"model": ThreadDeletedRefusal}})
     @takes_history_point

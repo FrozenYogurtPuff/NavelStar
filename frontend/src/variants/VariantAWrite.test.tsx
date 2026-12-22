@@ -3379,7 +3379,7 @@ function stubChangeList(
     /**
      * 让探测答「还没配模型」。
      *
-     * 探测是那次**空请求体**的 `POST /agent/chat`：缺省回 400，`probeModel` 据此判
+     * 探测是只读的 `GET /agent/model-status`（BACKUP2；~~那次空请求体的 `POST /agent/chat`~~）：缺省回 200，`probeModel` 据此判
      * 成「配过了」；这里回 `503 model_not_configured`，整格对话就停用，屏幕上换成
      * 「对话暂时停用」那张告示。停用态没有输入框——E5 把输入框搬进正文那一列之后，
      * 「停用那一支还留在侧边栏里没被一起搬走」得有地方问，就是这个开关。
@@ -3423,7 +3423,7 @@ function stubChangeList(
           headers: { "Content-Type": "application/json" },
         });
       // 对话那两条：形状照 `agent/margin-panel.test.tsx` 那份桩，理由也一样——
-      // 空体的那次 POST 是 `probeModel` 的探测，回 400 它才判成「配了模型」，
+      // 探模型那一下（`probeModel`，`GET /agent/model-status`）回 200 它才判成「配了模型」，
       // 否则整格对话会停用，连输入框都不画。
       // 这条脉络上得真有 `propose_*` 那么几轮，清单面板才长得出来——它今天唯一的
       // 入口就是那一轮底下那张卡（右栏「变更清单」那一格 2026-09-09 撤了）。
@@ -3435,19 +3435,17 @@ function stubChangeList(
           storedThreadWithProposals(hooks.proposedIds ?? items.map((entry) => entry.id)),
         );
       }
-      if (url.includes("/agent/chat")) {
-        if (raw === null) {
-          if (hooks.notConfigured === true) {
-            return new Response(
-              JSON.stringify({ error: "model_not_configured", detail: "未配置模型" }),
-              { status: 503, headers: { "Content-Type": "application/json" } },
-            );
-          }
+      if (url.includes("/agent/model-status")) {
+        // 探模型配没配（BACKUP2：只读的 GET；~~空请求体的 POST /agent/chat~~）。
+        if (hooks.notConfigured === true) {
           return new Response(
-            JSON.stringify({ detail: "request body must be non-empty JSON" }),
-            { status: 400, headers: { "Content-Type": "application/json" } },
+            JSON.stringify({ error: "model_not_configured", detail: "未配置模型" }),
+            { status: 503, headers: { "Content-Type": "application/json" } },
           );
         }
+        return json({ configured: true });
+      }
+      if (url.includes("/agent/chat")) {
         hooks.onChat?.();
         const threadId = headers["x-agent-thread-id"];
         const events = hooks.chatEvents?.(threadId) ?? [

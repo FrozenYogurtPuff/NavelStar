@@ -1133,7 +1133,7 @@ function PinnedThread({
    *
    * 挂载那一拍会探两次（`loading` 一次，store 答上来之后再一次）。留着不优化：省掉它
    * 得让这一格等 `/settings/model` 回来才敢探，那就把「停用提示多快出现」押在一条跟
-   * 它无关的读上了，而 `probeModel` 是一次不落库的探测（见 `PROBE_THREAD_ID`）。
+   * 它无关的读上了，而 `probeModel` 是一次只读的探测（`GET /agent/model-status`，不碰书、不打点）。
    */
   useEffect(() => {
     let alive = true;

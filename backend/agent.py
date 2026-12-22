@@ -4573,6 +4573,30 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         raise
 
 
+def model_readiness(package: str) -> dict[str, str] | None:
+    """这本书现在能不能说话（`GET /agent/model-status`，BACKUP2 第 2 条）：能是 ``None``，不能是 `/agent/chat` 那一份 503 的回包
+    （`model_not_configured` / `model_unavailable`，话一字不差）。只读：不碰书、不打点、不算写入。
+
+    ~~页面打开书时发一次空的 `POST /agent/chat` 来探~~：那条路由标着打点，于是打开书就多一份「当天第一次改动前」——和它前一版没有差别。
+    判法同 `_dispatch` 请求里没带模型的那一路：设置里那个模型配没配好。"""
+    from .settings import ModelUnavailableError, reset_package, set_package
+
+    package_token = set_package(package)
+    try:
+        try:
+            model = configured_model()
+        except ModelUnavailableError as exc:
+            return {"error": "model_unavailable", "detail": str(exc)}
+    finally:
+        reset_package(package_token)
+    if not model:
+        return {"error": "model_not_configured", "detail": MODEL_NOT_CONFIGURED_DETAIL}
+    return None
+
+
+MODEL_NOT_CONFIGURED_DETAIL = "未配置模型；请前往「设置 · 模型」配置模型"
+
+
 async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                     focus: dict[str, Any], unsettled: list[str]) -> Any:
     from fastapi import HTTPException
@@ -4606,7 +4630,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content={
             "error": "model_not_configured",
-            "detail": "未配置模型；请前往「设置 · 模型」配置模型",
+            "detail": MODEL_NOT_CONFIGURED_DETAIL,
         })
     if not raw_body:
         raise HTTPException(status_code=400, detail="request body must be non-empty JSON")

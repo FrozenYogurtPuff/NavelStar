@@ -952,6 +952,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/model-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Model Status */
+        get: operations["get_agent_model_status_agent_model_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/chat": {
         parameters: {
             query?: never;
@@ -7611,6 +7628,17 @@ export interface components {
             /** Reason */
             reason: string | null;
         };
+        /**
+         * ModelStatusResponse
+         * @description `GET /agent/model-status`（BACKUP2 第 2 条）：这本书能说话。不能说话时回 503，回包同 `/agent/chat` 那两种（`error` + `detail`）。
+         */
+        ModelStatusResponse: {
+            /**
+             * Configured
+             * @constant
+             */
+            configured: true;
+        };
         /** NarrativePoint */
         "NarrativePoint-Input": {
             /** Chapterid */
@@ -11693,6 +11721,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizerStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_model_status_agent_model_status_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStatusResponse"];
                 };
             };
             /** @description Validation Error */

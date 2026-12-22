@@ -415,6 +415,8 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
         # 这本书上次开着哪条对话（EXP-BATCH13 单 32）：同 `/ai-mode`，整本书一个。
         ("get", "/agent/open-thread"): ("OpenThreadState", {"kind", "threadId"}),
+        # 页面探模型配没配（BACKUP2 第 2 条）：只读的 GET，代替原来那次空的 POST /agent/chat。
+        ("get", "/agent/model-status"): ("ModelStatusResponse", {"configured"}),
         ("put", "/agent/open-thread"): ("OpenThreadState", {"kind", "threadId"}),
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
             ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),

@@ -151,15 +151,11 @@ function statefulBackend(initial?: Partial<Stored>) {
         // 这条脉络还没说过话。历史那一路不是这个文件问的事。
         return json(404, { detail: "Not Found" });
       }
-      if (url.includes("/agent/chat")) {
+      if (url.includes("/agent/model-status")) {
         probes.push(Date.now());
-        /*
-          `probeModel()` 发的是**空请求体**的 POST（见 `transport.ts`）。后端的顺序
-          是先查模型再读 body，所以配好了才轮得到那句「请求体不能为空」——这个桩照
-          着同一条顺序答。
-        */
+        // `probeModel()` 问的是只读的 `GET /agent/model-status`（BACKUP2；~~空请求体的 POST /agent/chat~~）：配好了 200，没配 503。
         return configured()
-          ? json(400, { detail: "request body must be non-empty JSON" })
+          ? json(200, { configured: true })
           : json(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE });
       }
       throw new Error(`没有预料到的请求：${method} ${url}`);

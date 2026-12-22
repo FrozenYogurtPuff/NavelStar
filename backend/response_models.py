@@ -944,6 +944,12 @@ class ModelSettingsResponse(ResponseModel):
 # ~~class CollaborationSettingsResponse~~（`GET /settings/collaboration`）：作者 11-10 取消「跨章 + 超时另开」（EXP-BATCH13 单 32），整条路由拿掉了。
 
 
+class ModelStatusResponse(ResponseModel):
+    """`GET /agent/model-status`（BACKUP2 第 2 条）：这本书能说话。不能说话时回 503，回包同 `/agent/chat` 那两种（`error` + `detail`）。"""
+
+    configured: Literal[True]
+
+
 class OpenThreadState(ResponseModel):
     """这本书上次开着哪条对话（`GET` / `PUT /agent/open-thread`，单 32）：`kind` 是 thread（`threadId` 那一条）/ list（停在对话目录）/
     new（一条还没说过话的新对话）；`threadId` 只有 thread 那一种有，别的是 `null`。"""

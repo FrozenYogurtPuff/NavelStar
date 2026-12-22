@@ -47,9 +47,6 @@ export function agentThreadUrl(threadId: string): string {
   return `${API_BASE}/agent/threads/${encodeURIComponent(threadId)}`;
 }
 
-/** 探测用的脉络 id。见 `probeModel`：这条 id 不会在库里留下任何东西。 */
-export const PROBE_THREAD_ID = "model-probe";
-
 export type RunParams = {
   threadId: string;
   focus: AgentFocus;
@@ -402,40 +399,29 @@ export type ModelProbe =
   | { kind: "unavailable"; message: string }
   | { kind: "unreachable" };
 
+/** 探模型配没配那一条（`GET /agent/model-status`，BACKUP2 第 2 条）。 */
+export const MODEL_STATUS_URL = `${API_BASE}/agent/model-status`;
+
 /**
- * 有没有配模型 —— 一次零副作用的探测。
+ * 有没有配模型 —— 一次零副作用的探测：只读的 `GET /agent/model-status`（BACKUP2 第 2 条，作者 12-22「全部修改。」）。
  *
- * 全应用只有 `/agent/chat` 这一条 agent 路由，没有能力／健康端点，所以「配没配」
- * 只能靠 POST 一次才知道。麻烦的是一次正常的 POST 会真的跑一轮、真的落一条
- * round 进作品包。
+ * ~~空请求体的 `POST /agent/chat`~~：那条路由标着打点（`takes_history_point`），于是页面一打开书就打一份「当天第一次改动前」——
+ * 和前一版一字不差的空版本，还顺带把这本书算成写过一笔。后端另开了一条只读的 GET，不碰书、不打点、不算写入：
  *
- * 空请求体绕开了这件事，因为服务端的顺序是：先查模型 → 再读 body → 再校验焦点。
- * 于是
+ * - 没配模型：`503 {"error":"model_not_configured"}`
+ * - 配了、但这本书那个没启用：`503 {"error":"model_unavailable"}`
+ * - 配了模型：`200 {"configured": true}`
  *
- * - 没配模型：`503 {"error":"model_not_configured"}`（在读 body 之前就返回了）
- * - 配了、但这本书那个没启用：`503 {"error":"model_unavailable"}`（同上，
- *   后端 `agent.py:132` 在同一个位置抛）
- * - 配了模型：`400 request body must be non-empty JSON`（在校验焦点之前就返回了）
+ * 503 的回包和 `/agent/chat` 那两种一模一样（后端同一处判），给作者看的话照旧由 `classifyChatFailure` 出，一字不变。
  *
- * 两条路都没走到建 thread / 落 round。**实测过**：探测之后 `collab.sqlite3` 的
- * `thread` 表里没有 `model-probe` 这一行。
- *
- * 判据是**错误码白名单**，不是状态码：`503` 在这个后端上不只表示「模型的事」，
- * 写入排队冲突走的也是 `503`（`backend/app.py:361` 的 `write_busy_handler` 返回
- * `{"error": "write_busy"}`）。按状态码判，一次正好撞上的写入冲突就会让整格对话
- * 停用，并且告诉作者「去配模型」——而他的模型一点问题都没有，配了也不会好。
- *
- * 白名单里只有 `model_not_configured` 和 `model_unavailable` 两个。**其余 503 一
- * 律当「配了」**，行为和这次改动之前一个字不差：把一个未知的失败读成「没配模型」，
- * 作者会去改一个本来就没错的配置。
+ * 判据是**错误码白名单**，不是状态码：`503` 在这个后端上不只表示「模型的事」，写入排队冲突走的也是 `503`（`write_busy`）。按状态码判，
+ * 一次正好撞上的冲突就会让整格对话停用，并且告诉作者「去配模型」——而他的模型一点问题都没有。白名单里只有 `model_not_configured` 和
+ * `model_unavailable` 两个，**其余一律当「配了」**（老后端没有这条路回 404，也当配了：和那时候空 POST 回 400 是同一个结论）。
  */
 export async function probeModel(baseFetch: typeof fetch = fetch): Promise<ModelProbe> {
   let response: Response;
   try {
-    response = await baseFetch(AGENT_CHAT_URL, {
-      method: "POST",
-      headers: { ...WRITE_HEADERS, "x-agent-thread-id": PROBE_THREAD_ID },
-    });
+    response = await baseFetch(MODEL_STATUS_URL, { headers: { Accept: "application/json" } });
   } catch {
     return { kind: "unreachable" };
   }
