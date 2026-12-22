@@ -110,7 +110,8 @@ ruff check backend && mypy backend && python3 -m pytest -n auto backend/tests
 # 前端：核对接口、检查类型、跑单元测试、打包一遍
 cd frontend && npm run verify
 
-# 浏览器测试。NAVELSTAR_PYTHON 要指向装好了后端依赖的那个 Python
+# 浏览器测试。NAVELSTAR_PYTHON 要指向装好了后端依赖的那个 Python。开跑前会从当前源码打包一次页面；
+# 查问题时加 NAVELSTAR_E2E_DEV=1 改用开发服务器（frontend/e2e/README.md）
 cd frontend && NAVELSTAR_PYTHON=$(which python3) npm run e2e
 ```
 

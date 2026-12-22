@@ -1,7 +1,7 @@
 # 浏览器端到端
 
-这里的每一条用例都起一套**真的**：真 seed 出来的空包、真的 uvicorn、真的 vite，
-真的 chromium 打开真的页面。没有 `page.route`（只有一处例外，见「四件不许做的事」第 1 条），没有 MSW，没有任何 fetch 打桩——
+这里的每一条用例都起一套**真的**：真 seed 出来的空包、真的 uvicorn、开跑前从当前源码打包好的页面，
+真的 chromium 打开它。没有 `page.route`（只有一处例外，见「四件不许做的事」第 1 条），没有 MSW，没有任何 fetch 打桩——
 拦网络就不是 e2e 了，那只是在测前端对着一个自己编的后端说话。
 
 ## 跑
@@ -26,6 +26,19 @@ npx playwright install chromium
 Promise 的调用单独成句、没有 `await` 的，一处就失败（为什么见下面「worker 不许堵事件
 循环」）。
 
+开跑前 `global-setup.ts` 先从当前源码打包一次页面（`vite build`，几秒），打不出来整套一条都不跑；为什么、怎么保证不测到旧的，
+见下面「页面：开跑前打包好的，不是开发服务器」。查问题时切回开发服务器：
+
+```bash
+NAVELSTAR_E2E_DEV=1 npm run e2e -- e2e/xxx.spec.ts
+```
+
+页面报错的调用栈是打包后的位置（`assets/index-….js:行:列`），换回源码行：
+
+```bash
+pbpaste | node scripts/e2e-map-stack.mjs        # 缺省读 test-results/.web-*/default 里那份 source map
+```
+
 **这一套不进 `npm run verify`。** verify 是每次改完都要跑的那一道，它必须快、必须
 不依赖浏览器和 Python 环境；e2e 是另一件事，单独跑。
 
@@ -38,13 +51,13 @@ Promise 的调用单独成句、没有 `await` 的，一处就失败（为什么
   一步变成「改名」。只有必须验结构类提议的 `startSampleWorld()` 显式加 `--sample`；
   `startWorld()` 的缺省起点不变。
 - `<tmp>/config` —— 见下面的安全线。
-- uvicorn 和 vite 各占一个**内核现给的空端口**（`lib/ports.ts` 绑 0 号口问出来的）。
+- uvicorn 和发页面的那个轻服务（`lib/webServer.ts`；`NAVELSTAR_E2E_DEV=1` 时是 vite）各占一个**内核现给的空端口**（`lib/ports.ts` 绑 0 号口问出来的）。
 
 用例还能把这一套世界的**后端真的停掉、再原地起回来**：`world.stopBackend()` /
 `world.startBackend()`。这是本套造「一笔写入没存住」的唯一办法——不许拦网络（下面第
-1 条），所以只能让 `/api` 那一端真的不在。停掉之后页面照样活着（页面是 vite 发的，
-vite 没停），作者照样打得了字，只是每一笔写入都撞在 `vite.config.ts` 自己那句
-`proxy.on("error")` 回的 503 `backend_unreachable` 上。起回来的是同一个端口、同一个
+1 条），所以只能让 `/api` 那一端真的不在。停掉之后页面照样活着（页面是那个轻服务发的，
+它没停），作者照样打得了字，只是每一笔写入都撞在反代回的 503 `backend_unreachable` 上——
+同 `vite.config.ts` 自己那句 `proxy.on("error")`（`lib/webServer.ts` 照它做，见下面「页面」那一节）。起回来的是同一个端口、同一个
 包、同一份 env，`startBackend()` 会等到它真的应答得了 `/work` 再返回（等不到就抛，
 不跳过），并且**重新核一次安全线**——那条线对每一个后端进程都成立，不是只对开场那
 一个。两个方法的完整说明在 `lib/world.ts` 的 `World` 类型上。
@@ -54,7 +67,7 @@ vite 没停），作者照样打得了字，只是每一笔写入都撞在 `vite
 由它原样回——同样没有一行测试代码站在请求路上，只是把「晚到多少」从运气变成用例说了算
 （`proposal-groups.spec.ts`「清单还没读回来」那一条：作者机器一忙，点合成卡上一行，卡读回来之前的滚动就落空）。
 
-**临时目录在系统的 temp 下，不在仓库里。** 一是它压根进不了 git；二是 vite dev 盯
+**临时目录在系统的 temp 下，不在仓库里。** 一是它压根进不了 git；二是 vite dev（作者的 5174、`NAVELSTAR_E2E_DEV=1`）盯
 着自己的 root 看，包要是放在 `frontend/` 里面，后端每写一次 `work.sqlite3` 都可能
 把页面刷掉——用例于是会以一种和它要问的事毫无关系的方式变红。所以 `.gitignore` 里
 **没有**「临时包目录」那一条：不存在这样一个目录。
@@ -102,14 +115,41 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 
 **不静默降级，不 skip。** 环境不对是一个要修的事实，不是一个可以跳过的格子。
 
-## vite，不是 vite preview
+## 页面：开跑前打包好的，不是开发服务器
 
-选了 `vite`（dev server）。两个理由：
+（单子 GATEFAST，CONTROL 12-22。）每个世界起一个轻服务（`lib/webServer.ts`，一个独立的 node 进程）发**这一次开跑前从当前源码打包好的**
+页面，`/api` 转给这个世界自己的后端。~~每个世界起一个 vite 开发服务器、页面现编译~~：页面现编译占了整套的大头——同样 73 条，开发服务器
+249 / 228 秒，打包好的页面 125 秒（CONTROL 试跑）；整套的数见 `worker-out/gatefast/report.md`。
 
-1. `vite.config.ts` 里只有 `server.proxy`，**没有 `preview.proxy`**。用 preview 就
-   得为了测试去改产品的构建配置——那是「为了测试造产品路径」，本单明令不许。
-2. dev 直接从源码起。用例红了，红的是源码，不是某个不知道什么时候构建出来的
-   `dist/`。
+~~选 `vite` 不选 `vite preview`~~ 的两个理由，现在各有解法：
+
+1. ~~`vite.config.ts` 里只有 `server.proxy`，没有 `preview.proxy`，用 preview 就得为了测试去改产品的构建配置~~——不用 preview，也不改
+   `vite.config.ts`。`/api` 那一层由 `lib/webServer.ts` 自己转，逐格照 `server.proxy["/api"]` 做（对的是 vite 7.3 打进去的 http-proxy-3
+   和 `vite.config.ts` 的 `configure`）：去掉 `/api` 再转、`Host` 换成后端的、每一笔新开一条带 `Connection: close` 的连接；后端连不上回
+   503 `backend_unreachable`；回包写到一半后端断了，把浏览器那头也断掉；浏览器那头先走了，到后端那一条也断掉；body 一块一块转（推送流、
+   协作那一轮的流）；不设超时（`pauseBackend()` 时请求在这里等着）。别的路径照**产品自己出页面的样子**发（`backend/app.py` 的
+   `_serve_web`：是文件就出文件、不认识的回落 `index.html`，`assets/` 下 immutable、别的 no-cache + etag）。
+2. ~~dev 直接从源码起；preview 跑的是 `dist/`，一条红还要先排除「构建产物是旧的」~~——不用 `dist/`，也不认上一次的：
+   - `global-setup.ts` 每次开跑都重新打（`lib/web.ts` 的 `buildWebForRun`），打进 `test-results/.web-<这一次的号>/`。playwright 在
+     `globalSetup` 之前把 `test-results/` 整个清空，里面只可能是这一次打的。
+   - 打包失败就抛，整套一条都不跑、退出码非零。没有退回去用上一次的那条路。
+   - 世界只认这一次交下来的那一份（`NAVELSTAR_E2E_WEB_ROOT`，加目录里那张号牌对得上 `NAVELSTAR_E2E_WEB_RUN`），对不上就抛。
+   - 刀（`worker-out/gatefast/knife/`）：游离树里改坏一处产品源码、不手动打包直接跑对应用例 → 红；把「每次都重新打」拆成「有上一次的就用」
+     再跑一遍 → 绿（测到旧的了），说明前一条红是重新打包换来的。
+
+打包用的就是 `vite.config.ts` 原样，命令行上只多给 `--outDir` 和 `--sourcemap`：产物里的代码和出包那一份一样，多的只是 `.map` 文件。
+红了要读：开着开发者工具（`--debug`、`PWDEBUG=1`）看得到源码；控制台、`pageerror` 的调用栈用 `scripts/e2e-map-stack.mjs` 换回源码行；
+或者 `NAVELSTAR_E2E_DEV=1` 切回开发服务器重跑那一条。
+
+**页面是哪一版要另打一份**：版本号（`VITE_APP_VERSION`）是打包时写死的，开发服务器每次现读。要别的版本的用例在 `lib/web.ts` 的
+`WEB_BUILDS` 里登记一份（开跑前一起打），起世界时点名（`startSampleWorld({ web: "version-local-42" })`，`stale-page.spec.ts`）。
+
+**开发版和打包版不一样的地方**（逐个看过，整套在打包版上全过；`NAVELSTAR_E2E_DEV=1` 照旧能跑）：
+- `import.meta.env.DEV`：只有 `src/main.tsx` 那条标注工具栏。开发版 e2e 本来就 `VITE_AGENTATION=off` 关着，打包版里整段摇掉，一样。
+- StrictMode：开发版副作用挂两遍（先卸再挂），打包版一遍。`stale-page.spec.ts`「问了几次版本」、`save-reliability.spec.ts`「只开一页那一句一次都不出现」
+  本来就写成两边都成立的说法。
+- vite 的 CORS 头（`Access-Control-Allow-Origin`）、热更新的 WebSocket（`/@vite/client`）：打包版没有，产品（后端同源出页面）也没有；没有用例看它们。
+- 样式：开发版由 js 现插 `<style>`，打包版 `<head>` 里一条 `<link>`，页面一出来样式就在。
 
 ## IPv6：127.0.0.1 就够，不需要 `[::1]`
 
@@ -117,7 +157,7 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 `--host localhost`，而 `localhost` 在本机先解析成 `::1`，所以从 `127.0.0.1` 敲门会
 吃闭门羹——旧笔记看到的多半是这个。
 
-这里显式起 `vite --host 127.0.0.1 --port <空口> --strictPort`，uvicorn 也是
+这里发页面的轻服务只听 `127.0.0.1`（开发版显式起 `vite --host 127.0.0.1 --port <空口> --strictPort`），uvicorn 也是
 `--host 127.0.0.1`，`page.goto` 走 `http://127.0.0.1:<port>`。多次实测直接通，**一
 次都没用到 `[::1]` 兜底**。
 
@@ -131,9 +171,9 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
    求都真的走到 uvicorn。
    **要一笔写入失败，就把后端真的停掉**（`world.stopBackend()`），别去替换请求。
    这不是这一条的例外：地址没换、路径没换、没有一行测试代码站在请求路上；停掉之后
-   回 503 的是 `vite.config.ts` 里产品自己的 `proxy.on("error")`。老实说清一件事：
-   这一层的 503 是 vite 的反代回的，不是 uvicorn 回的——那是本套选 `vite` 而不是
-   `vite preview` 带来的（见下面那一节），真机上作者关掉后端撞见的也是同一条反代。
+   回 503 的是反代（`lib/webServer.ts`，照 `vite.config.ts` 里产品自己的 `proxy.on("error")` 做）。老实说清一件事：
+   这一层的 503 是反代回的，不是 uvicorn 回的——作者在开发版（5174）上关掉后端撞见的是 vite 那一条同样的反代；
+   解压即用版是后端同源出页面，后端关了页面也没了。
    **唯一一处例外**（CONTROL 10-20 认可，别处照旧不许）：`inline-edit-proposal.spec.ts` 的
    `holdListReadsAfterSave`。它问的是「存上了、清单还没读回新的那一份时点『应用』」，要把**存之后那一趟清单重读**
    拖晚：只截那一趟（`GET /change-sets/{id}/items`），写的那一趟（PATCH / 恢复原稿）不碰；`route.fetch()` 当场问

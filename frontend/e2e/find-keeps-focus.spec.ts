@@ -122,6 +122,76 @@ for (const how of ["Esc", "×"] as const) {
   });
 }
 
+/** 在正文里真选中 `needle` 第一次出现的那一段（按 `textContent` 的位置走文本节点，`addRange` 后浏览器自己派 `selectionchange`）。 */
+async function selectInEditor(page: Page, needle: string): Promise<void> {
+  await editorOf(page).evaluate((node, word) => {
+    const at = (node.textContent ?? "").indexOf(word);
+    if (at < 0) throw new Error(`正文里没有「${word}」`);
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let seen = 0;
+    let started = false;
+    for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+      const length = text.textContent?.length ?? 0;
+      if (!started && at < seen + length) {
+        range.setStart(text, at - seen);
+        started = true;
+      }
+      if (started && at + word.length <= seen + length) {
+        range.setEnd(text, at + word.length - seen);
+        break;
+      }
+      seen += length;
+    }
+    (node as HTMLElement).focus();
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, needle);
+  await expect(page.getByRole("group", { name: "引用" })).toContainText(needle);
+}
+
+/**
+ * 通读清单 11（CONTROL 12-22 手试）：查找条开着、点进正文，再按 ⌘F 接着打字——~~光标留在正文、打的字写进正文~~。判据：正文一个字不变、字进了查找框。
+ * 框里原来的字全选着，打的字换掉它（同浏览器、常见编辑器）；替换为那一格的字照留、查找条不关。
+ */
+test("查找条开着时点进正文、再按 ⌘F、接着打字：正文一字不变，字进了查找框（换掉原来全选着的字），替换为照留", async ({ page }) => {
+  const before = await openFind(page);
+  await page.keyboard.insertText("北衙");
+  await check(page, "上屏「北衙」", before, "北衙");
+  const replace = page.getByRole("textbox", { name: "替换为", exact: true });
+  await replace.fill("南衙");
+  await editorOf(page).click();
+  await expect(editorOf(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(needleOf(page)).toBeFocused();
+  await page.keyboard.type("内", { delay: 0 });
+  await check(page, "再按 ⌘F 后打「内」", before, "内");
+  await expect(replace).toHaveValue("南衙");
+  await expect(page.getByRole("search", { name: "章内查找" })).toBeVisible();
+});
+
+test("正文里选着一段字时按 ⌘F：那段字填进查找框并全选；查找条开着时再选一段再按，换成新选的那段；接着打字正文一字不变", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(world.baseURL);
+  await railItem(page, "正文").click();
+  await page.getByText("青绫纸", { exact: true }).first().click();
+  await expect(editorOf(page)).toContainText("这种纸只在北衙内库里有");
+  const before = await textOf(page);
+  await selectInEditor(page, "内库");
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(needleOf(page)).toBeFocused();
+  await expect(needleOf(page)).toHaveValue("内库");
+  expect(await needleOf(page).evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 2]);
+  await check(page, "选着「内库」按 ⌘F", before, "内库");
+  await selectInEditor(page, "北衙");
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(needleOf(page)).toBeFocused();
+  await expect(needleOf(page)).toHaveValue("北衙");
+  await page.keyboard.type("纸", { delay: 0 });
+  await check(page, "开着时选「北衙」再按 ⌘F、打「纸」", before, "纸");
+});
+
 test("「替换」：替的是停着的那一处，正文只变那一处；焦点不进正文", async ({ page }) => {
   const before = await openFind(page);
   await page.keyboard.insertText("北衙");
