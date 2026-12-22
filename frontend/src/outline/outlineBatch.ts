@@ -1,3 +1,4 @@
+import { UNDO_KEYS, keysLabel } from "../shortcuts";
 import { useSyncExternalStore } from "react";
 import type { BatchDeletionImpact } from "../api/writes";
 import type { PlanNode } from "../types";
@@ -67,7 +68,7 @@ export function outlineBatchPrompt(nodes: readonly PlanNode[], impact: BatchDele
       ? ["  会一起删掉几个子节点、少掉几处对应正文，这次没能算出来"]
       : [`  ${counts.children ?? 0} 个子节点会一起删掉`, `  ${counts.textRefs ?? 0} 处对应正文会消失`]),
     "",
-    "节点下面的子节点会一起删除。可以用 ⌘Z 撤回整批。",
+    `节点下面的子节点会一起删除。可以用 ${keysLabel(UNDO_KEYS)} 撤回整批。`,
   ];
   if (impact !== null && impact.missing.length > 0) lines.push("", `其中 ${impact.missing.length} 项已经不在了，上面的数不算它们。`);
   return { title: "删除节点", message: lines.join("\n") };

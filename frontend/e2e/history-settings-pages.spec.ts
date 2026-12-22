@@ -327,7 +327,8 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   // 「正文排版」（单子 order-1119-layout-text B 第 1 条，11-19）紧跟「外观」。
   // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
   // 「关于」（EXP-BATCH46 第 2 条，12-09）排在「开发者」后面、通用那一组最后。
-  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者", "关于"]);
+  // 「快捷键」（FINDWRITE 第 6 节，12-23）排在「作品文件夹」后面、「开发者」前面。
+  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "快捷键", "开发者", "关于"]);
   for (const [id, title] of [
     ["rules", "写作守则"],
     ["appearance", "外观"],
@@ -337,6 +338,7 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
     ["skills", "技能"],
     ["persona", "智能体人设"],
     ["works", "作品文件夹"],
+    ["shortcuts", "快捷键"],
     ["developer", "开发者"],
     ["about", "关于"],
   ] as const) {
@@ -386,7 +388,8 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
   // 「正文排版」（11-19）紧跟「外观」，书架上的框里也有（跟着这台电脑）。
   // 「在 AI 工具里连接」（MCP 第一步 1b）紧跟「模型」，书架上的框里也有（连接钥匙、地址跟着这台电脑）。
   // 「关于」（EXP-BATCH46 第 2 条）排最后，书架上的框里也有（版本号跟着程序走）。
-  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "技能", "智能体人设", "开发者", "关于"]);
+  // 「快捷键」（FINDWRITE 第 6 节）书架上的框里也有，按 `SETTINGS_CATEGORIES` 的先后排在「智能体人设」后面。
+  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "技能", "智能体人设", "快捷键", "开发者", "关于"]);
   await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
 

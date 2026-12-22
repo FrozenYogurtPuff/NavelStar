@@ -1,3 +1,4 @@
+import { SHORTCUT_GROUPS } from "../shortcuts";
 import { PERSONA_CATEGORY_LABEL } from "./persona";
 import {
   REASONING_EFFORTS,
@@ -64,7 +65,8 @@ export type SettingsScope = "work" | "home";
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
 // `"connect"`：「在 AI 工具里连接」（MCP 第一步 1b，`ConnectPanel.tsx`）。
 // `"about"`：「关于」（EXP-BATCH46 第 2 条，作者 12-08 批）：版本号 + 这一版的更新说明（`AboutPanel.tsx`）。
-export type SettingsCategoryId = "appearance" | "typography" | "model" | "connect" | "works" | "rules" | "skills" | "persona" | "developer" | "about";
+// `"shortcuts"`：「快捷键」（单子 FINDWRITE 第 6 节）：一张表列出现有的快捷键（`ShortcutsPanel.tsx`，列哪几条在 `shortcuts.ts`）。
+export type SettingsCategoryId = "appearance" | "typography" | "model" | "connect" | "works" | "rules" | "skills" | "persona" | "shortcuts" | "developer" | "about";
 
 /**
  * 打开设置框以后落到哪一节（单子 order-compaction-fix：对话底下「窗口太小」那一句的「前往设置」）。
@@ -156,6 +158,11 @@ export function aboutVersionText(version: string): string {
   return version === "dev" ? ABOUT_DEV_VERSION : version;
 }
 
+/** 「快捷键」那一类（FINDWRITE 第 6 节）。 */
+export const SHORTCUTS_CATEGORY_LABEL = "快捷键";
+/** 「快捷键」那一页的小节标题（`shortcuts.ts` 的各组），给设置页的搜索。 */
+const SHORTCUT_SECTION_TITLES: readonly string[] = SHORTCUT_GROUPS.map((group) => group.title);
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   // 外观（主题，单子 order-themes 第 4 节，作者 11-15 批）：「通用 · 所有书都用这一份」那一组的第一类；跟着这台电脑（`appearance.ts`），主页和书里都画。
   { id: "appearance", label: APPEARANCE_CATEGORY_LABEL },
@@ -169,6 +176,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "skills", label: SKILLS_CATEGORY_LABEL },
   // AI 人设（单子 order-fe-persona，作者 11-12）：存在用户设置里，跟着人走，主页和书里都画。
   { id: "persona", label: PERSONA_CATEGORY_LABEL },
+  // 快捷键（FINDWRITE 第 6 节）：跟着程序走，主页和书里都画。
+  { id: "shortcuts", label: SHORTCUTS_CATEGORY_LABEL },
   // 开发者（单子 order-debug-mode 第 1 节，作者 11-15）：跟着这台电脑（`developerMode.ts`），主页和书里都画。
   { id: "developer", label: "开发者" },
   // 关于（EXP-BATCH46 第 2 条）：这一份程序的版本号和更新说明，跟着程序走，主页和书里都画；照常见软件放在最后。
@@ -192,7 +201,8 @@ export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; 
   // 「正文排版」紧跟「外观」（单子 order-1119-layout-text B 第 1 条）。
   // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
   // 「关于」排在通用那一组最后、「开发者」之后（EXP-BATCH46 第 2 条）。
-  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "typography", "model", "connect", "skills", "persona", "works", "developer", "about"] },
+  // 「快捷键」排在「作品文件夹」之后、「开发者」之前（FINDWRITE 第 6 节）。
+  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "typography", "model", "connect", "skills", "persona", "works", "shortcuts", "developer", "about"] },
 ];
 
 /**
@@ -208,6 +218,7 @@ export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readon
   skills: ["技能文件夹", "重新读取"],
   persona: ["人设列表", "改写用的模型", "新建人设"],
   works: ["作品文件夹的路径", "现在去这儿找"],
+  shortcuts: SHORTCUT_SECTION_TITLES,
   developer: [DEVELOPER_MODE_LABEL, "调试"],
   about: [ABOUT_VERSION_LABEL, ABOUT_NOTES_TITLE],
 };

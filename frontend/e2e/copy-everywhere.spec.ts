@@ -7,6 +7,9 @@ import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProv
 import { startSampleWorld, type World } from "./lib/world";
 import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
+/** 正文选着一段时那颗复制的名字：键照这台电脑印（FINDWRITE 第 6 节，`shortcuts.ts` 的 `keysLabel`）。 */
+const COPY_SELECTION = `复制选中的字（${process.platform === "darwin" ? "⌘C" : "Ctrl+C"}）`;
+
 /**
  * 「复制全部」那一颗（作者 10-28：「所有的卡片，所有交接单，所有的用户气泡右下角，所有的AI回答右下角，所有正文工具栏，都要添加一个复制全部的icon……历史版本的
  * 卡片点击复制时，行为也要正常。如A改为B的正文，目前版本为C，点击A改B卡片显示的是A和B的diff，此时复制得到的是B。」）和提议卡点卡身改成展开 / 收起、定位挪到
@@ -286,11 +289,11 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   await expect(copy).toHaveAccessibleName("复制本章全文");
   expect(await copyBy(page, copy)).toBe(`${CHAPTER}他推开门。`);
 
-  // 选一段：名字换成「复制选中的字（⌘C）」，复制得那一段。
+  // 选一段：名字换成「复制选中的字（⌘C）」（不是苹果那一边是 Ctrl+C），复制得那一段。
   const words = "沈砚还在门洞下";
   await selectInEditor(page, words);
-  await expect(copy).toHaveAccessibleName("复制选中的字（⌘C）");
-  await expect(copy).toHaveAttribute("title", "复制选中的字（⌘C）");
+  await expect(copy).toHaveAccessibleName(COPY_SELECTION);
+  await expect(copy).toHaveAttribute("title", COPY_SELECTION);
   await copy.hover();
   const strip = (await toolbar.boundingBox())!;
   const shot = { x: strip.x, y: strip.y, width: strip.width, height: strip.height + 120 };
@@ -300,7 +303,7 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
 
   // 点之前焦点去了协作栏的框（浏览器把原生选区搬进那个框）：正文那层浮层还画着那一段，名字照旧，复制的照旧是那一段——不是全文。
   await page.getByRole("textbox", { name: "对这一章说点什么" }).click();
-  await expect(copy).toHaveAccessibleName("复制选中的字（⌘C）");
+  await expect(copy).toHaveAccessibleName(COPY_SELECTION);
   expect(await copyBy(page, copy)).toBe(words);
 
   // 取消选区（在正文里点一下，落一个光标）：名字回到「复制本章全文」，复制得全文、含刚打的字。

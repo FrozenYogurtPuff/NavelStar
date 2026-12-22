@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem } from "./lib/nav";
 
 /**
  * 搜得到、跳得准、写着顺手（单子 FINDWRITE，作者 12-22 清单 12、14 和同一片的几处），真浏览器里走一遍：
@@ -13,6 +13,8 @@ import { railItem } from "./lib/nav";
  *    守则、时间点的命中落到那一条 / 那一格：亮一下、光标在中的字后面。
  * 3. 刷新以后回到上次写的地方：还是那一章、滚到那里、光标在那里（接着打字落在原处）。
  * 4. ⌘K 打开再按 Esc，光标回到原来那个字后面；上下键选结果、回车打开。
+ * 5. 打字时光标下面留一截空白（章中间、章末都量）；作者自己往上滚，不被拽回去。
+ * 6. 新建章、改完名回车：光标在那一章的正文里。设置里「快捷键」那一页（拍图）。
  *
  * 不拦网络：开页之前用真的写入端点写长章、建守则、写时间点的说明。截图放 `.tmp/find-write/`（交活时拷进 worker-out/findwrite/shots/），1440×900。
  */
@@ -223,4 +225,105 @@ test("⌘K 打开再按 Esc：光标回到原来那个字后面；上下键选�
   await expect(active).toBeInViewport();
   await page.keyboard.press("Enter");
   await expect(searchBox(page)).toHaveCount(0);
+});
+
+/** 光标底边离正文滚动区底边多远（px）。光标刚打完字、在一行字后面：折叠的选区量得出矩形。 */
+const roomBelowCaret = (page: Page) =>
+  editor(page).evaluate((root) => {
+    const rect = getSelection()!.getRangeAt(0).getBoundingClientRect();
+    if (rect.height === 0) throw new Error("光标量不出位置");
+    let scroller = (root as HTMLElement).parentElement;
+    while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
+    return scroller!.getBoundingClientRect().bottom - rect.bottom;
+  });
+
+test("打字时光标下面留一截空白（章中间、章末）；作者自己往上滚不被拽回去", async ({ page }) => {
+  await seedLongChapter(page);
+  await page.goto(world.baseURL);
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("南市", { exact: true }).first().click();
+  await expect(editor(page)).toContainText("第300段");
+
+  // 章中间：第 150 段末尾贴着滚动区最底下，回车打字。
+  await editor(page).evaluate((root) => {
+    (root as HTMLElement).focus();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const text = node.textContent ?? "";
+      const at = text.indexOf("第150段");
+      if (at < 0) continue;
+      const end = text.indexOf("\n", at);
+      getSelection()!.collapse(node, end < 0 ? text.length : end);
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      let scroller = (root as HTMLElement).parentElement;
+      while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
+      scroller!.scrollTop += range.getBoundingClientRect().bottom - scroller!.getBoundingClientRect().bottom + 4;
+      return;
+    }
+  });
+  for (let line = 0; line < 3; line += 1) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("又添了一行");
+  }
+  await expect.poll(() => roomBelowCaret(page)).toBeGreaterThanOrEqual(100);
+
+  // 章末：光标放到最后，滚到底下贴着，回车打字。
+  await editor(page).evaluate((root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) last = node as Text;
+    getSelection()!.collapse(last!, last!.data.length);
+    last!.parentElement?.scrollIntoView({ block: "end" });
+  });
+  for (let line = 0; line < 4; line += 1) {
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("章末接着写");
+  }
+  await expect.poll(() => roomBelowCaret(page)).toBeGreaterThanOrEqual(60);
+
+  // 作者自己往上滚：停在滚到的地方。
+  const scroller = page.locator('[data-page-scroll^="write:manuscript:"]');
+  await editor(page).hover();
+  await page.mouse.wheel(0, -600);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(400);
+  const parked = await scroller.evaluate((element) => element.scrollTop);
+  await page.waitForTimeout(500);
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(parked);
+});
+
+test("新建章、改完名按回车：光标在那一章的正文里；点 ✓ 一样", async ({ page }) => {
+  await page.goto(world.baseURL);
+  await railItem(page, "正文").click();
+  await expect(editor(page)).toBeVisible();
+  const add = page.getByRole("button", { name: "在「卷一 · 青绫」末尾添加章", exact: true });
+  await add.click();
+  const name = page.getByRole("textbox", { name: /^第\d+章章名$/ });
+  await expect(name).toBeFocused();
+  await page.keyboard.type("雨夜");
+  await page.keyboard.press("Enter");
+  await expect(name).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.insertText("第一句。");
+  await expect(editor(page)).toHaveText("第一句。");
+
+  await add.click();
+  await expect(name).toBeFocused();
+  await page.keyboard.type("风停");
+  await page.getByRole("button", { name: /^确认第\d+章章名$/ }).click();
+  await expect(editor(page)).toBeFocused();
+});
+
+test("设置里「快捷键」那一页：一张表，Mac 印 ⌘（拍图）", async ({ page }) => {
+  await page.goto(world.baseURL);
+  const area = await openSettingsCategory(page, "快捷键");
+  const mac = process.platform === "darwin";
+  const search = area.locator("section", { has: page.getByRole("heading", { name: "全书", exact: true }) });
+  await expect(search.getByRole("row", { name: /搜索全书/ })).toContainText(mac ? "⌘K" : "Ctrl+K");
+  await expect(area.getByRole("row", { name: /^章内查找 / })).toContainText(mac ? "⌘F" : "Ctrl+F");
+  await expect(area.getByRole("row", { name: /^重做 / }).first()).toContainText(mac ? "⇧⌘Z" : "Ctrl+Shift+Z");
+  await expect(area.locator("kbd").first()).toBeVisible();
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "3-设置-快捷键.png") });
 });

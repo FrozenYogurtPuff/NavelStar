@@ -1,3 +1,4 @@
+import { UNDO_KEYS, keysLabel } from "../shortcuts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { restoreDeletionBatch, restoreTombstone } from "../api/writes";
@@ -166,7 +167,7 @@ export function DeleteUndoBar() {
         {latest !== null && (
           <button
             type="button"
-            title="⌘Z"
+            title={keysLabel(UNDO_KEYS)}
             data-delete-undo-run=""
             disabled={busy}
             onClick={() => void undo(latest)}

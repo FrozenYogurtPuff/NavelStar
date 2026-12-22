@@ -591,6 +591,9 @@ export type ManuscriptScrollMemory = {
 
 /** 跳过去之后第 `from` 段的头一行离滚动区顶上多远（同 `liveAnchor`、`landing.ts` 的 `LANDING_TOP`）。 */
 const JUMP_TOP = 72;
+
+/** 打字时光标下面至少留多少空白（`scroll-padding-bottom`，FINDWRITE 第 6 节）。 */
+export const CARET_ROOM_BELOW = 120;
 /** 那几段底色闪多久（毫秒）：先停一小会儿再淡掉，同协作栏跳到一轮落地那一下（`JumpRail` 的 `flash`、`CollabRound` 的 `flashRing`）。 */
 export const PARAGRAPH_FLASH_MS = 1400;
 
@@ -3170,6 +3173,12 @@ export function PlainTextManuscript({
           : { background: `color-mix(in srgb, ${String(look.surface.backgroundColor)} calc(${surfaceAlpha} * 100%), transparent)` }),
         // 顶上叠着的那一块（`topInset`）底下留空白；浏览器自己把光标滚进来（打字到边上、Tab 进来）时也让出这一块（`scroll-padding-top`）。
         ...(topInset > 0 && !embedded ? { paddingTop: topInset, scrollPaddingTop: topInset } : {}),
+        /*
+          打字时光标下面留一截空白（单子 FINDWRITE 第 6 节：「写到章末时，光标贴着窗口最底下」）：浏览器自己把光标滚进来时（打字、回车、方向键挪光标）
+          让出底下 `CARET_ROOM_BELOW` 这一截。只有浏览器滚光标那一下认它，作者自己滚（滚轮、拖滚动条）不受影响、不被拽回去。章末那一截最多到正文底下
+          留的那段（`pb-16` + `py-5`，作者 11-14 · A 定的，没动）。
+        */
+        ...(embedded ? {} : { scrollPaddingBottom: CARET_ROOM_BELOW }),
       }}
       data-theme-bg-key={surfaceAlpha === undefined ? "fffdf9" : undefined}
       // 滚到哪记在这个标签的记忆里（作者 11-15 批的标签页，单子 order-tabs：「每个标签记着自己的样子……滚动位置」，`pageMemory.tsx`）：切走再切回来、两个正文标签各是各的。

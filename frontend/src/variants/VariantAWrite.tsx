@@ -657,6 +657,34 @@ function AddRowField({
 }
 
 /**
+ * 光标放进某一章的正文（改完章名按回车 / ✓ 之后，FINDWRITE 第 6 节）：那一章的正文那一格（`data-page-scroll="write:manuscript:<章>"` 里的可编辑区）
+ * 挂着就当场给；还没挂上（刚建、刚切过去）就逐帧等，最多 `FOCUS_BODY_FRAMES` 帧。光标原来就在正文里就不挪；不在的话放在开头（新建的一章是空的）。
+ * 只读的正文（拆合在路上、看历史、别处开着）照样给焦点：作者看得见光标落在哪，打不进字是那几样自己的事。
+ */
+const FOCUS_BODY_FRAMES = 30;
+function focusChapterBody(chapterId: string): void {
+  let frames = 0;
+  const attempt = () => {
+    const body = document.querySelector<HTMLElement>(`[data-page-scroll="${CSS.escape(`write:manuscript:${chapterId}`)}"] [role="textbox"]`);
+    if (body === null) {
+      frames += 1;
+      if (frames < FOCUS_BODY_FRAMES) window.requestAnimationFrame(attempt);
+      return;
+    }
+    body.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (selection !== null && (selection.rangeCount === 0 || !body.contains(selection.anchorNode))) {
+      selection.removeAllRanges();
+      const start = document.createRange();
+      start.setStart(body, 0);
+      start.collapse(true);
+      selection.addRange(start);
+    }
+  };
+  attempt();
+}
+
+/**
  * 左栏章那一行的就地改名：「＋ 添加章」和空书引导那颗「建第一章」（2026-10-05 起同一条，`createUnnamedChapterIn`）建出来的那一章，
  * 那一行当场变成它。作者 2026-10-04：「点击添加章的时候，先创建好新章
  * 节（默认名 未命名）、再进入章名编辑模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」。
@@ -1285,6 +1313,8 @@ function StructureTree({
     // 画着影子的时候改不动章名（同 `confirmRename`）：框留着，影子收了再按。
     if (treeLocked) return;
     setRenamingChapterId(null);
+    // 回车 / ✓ 落了名字，光标进这一章的正文（FINDWRITE 第 6 节：「光标现在没落在任何地方」）。作者 10-04 定的次序照旧：先建「未命名」、全选改名，这是改名之后那一下。
+    focusChapterBody(chapterId);
     const name = chapterDraft.trim();
     if (name === session.planWork.chapters.find((one) => one.id === chapterId)?.title) return;
     session.renameChapter(chapterId, name);

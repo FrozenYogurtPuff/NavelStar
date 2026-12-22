@@ -1,3 +1,4 @@
+import { UNDO_KEYS, keysLabel } from "../shortcuts";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useAskBlocked } from "../agent/roundRunning";
 import { useRemembered } from "../pageMemory";
@@ -458,7 +459,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     <div role="status" data-card-undo="" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white/60 px-2 py-1.5 text-[12px] text-(color:--c-8b7f72)">
       {note !== null && <span data-card-undo-note="">{note}</span>}
       {top !== null && (
-        <button type="button" title="⌘Z" onClick={undoDelete} className="font-medium text-(color:--c-9a5a00) hover:underline">
+        <button type="button" title={keysLabel(UNDO_KEYS)} onClick={undoDelete} className="font-medium text-(color:--c-9a5a00) hover:underline">
           {/* 一批只写「撤回删除」：数在前面那一句里（同底下那一行，`entryUndoLabel`）。 */}
           {top.batch !== undefined ? "撤回删除" : `撤回删除「${top.removed.concept.title}」`}
         </button>

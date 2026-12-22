@@ -7,6 +7,7 @@ import { AppearancePanel } from "./AppearancePanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import { AboutPanel } from "./AboutPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
+import { ShortcutsPanel } from "./ShortcutsPanel";
 import { ModelPanel } from "./ModelPanel";
 import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
@@ -183,6 +184,8 @@ export function SettingsModal({ initialCategory = "model", landOnBackupRoot = fa
             */}
             {active === "skills" && <SkillsPanel />}
             {active === "persona" && <PersonaPanel />}
+            {/* 「快捷键」（FINDWRITE 第 6 节）：书架上的设置框里也有。 */}
+            {active === "shortcuts" && <ShortcutsPanel />}
             {/* 「开发者」（单子 order-debug-mode 第 1 节）：书架上的设置框里也有。 */}
             {active === "developer" && <DeveloperPanel />}
             {/* 「关于」（EXP-BATCH46 第 2 条）：版本号 + 这一版的更新说明，书架上的设置框里也有。 */}

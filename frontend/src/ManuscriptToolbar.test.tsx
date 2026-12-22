@@ -241,8 +241,9 @@ describe("正文按钮条 · 撤销 / 重做", () => {
   it("两颗的图标是画的那一对（`data-icon`），不是字符 ↶ ↷；名字、悬停提示照旧", () => {
     openWriteSurface();
     for (const [name, icon, title] of [
-      ["撤销", "undo", "撤销（⌘Z）"],
-      ["重做", "redo", "重做（⇧⌘Z）"],
+      // 键照这台电脑印（FINDWRITE 第 6 节）：jsdom 的 `navigator.platform` 是空串，当 Ctrl 那一边。
+      ["撤销", "undo", "撤销（Ctrl+Z）"],
+      ["重做", "redo", "重做（Ctrl+Shift+Z）"],
     ] as const) {
       expect(key(name).querySelector(`svg[data-icon="${icon}"]`), `${name}那一颗不是画的`).not.toBeNull();
       expect(key(name).textContent).not.toMatch(/[↶↷]/);
@@ -387,7 +388,7 @@ describe("正文按钮条 · 粘贴", () => {
     const icon = key("粘贴").querySelector('svg[data-icon="paste"]');
     expect(icon, "粘贴那一颗不是画的").not.toBeNull();
     expect(key("粘贴").textContent).not.toMatch(/[⧈⧉]/);
-    expect(key("粘贴")).toHaveAttribute("title", "粘贴（⌘V）");
+    expect(key("粘贴")).toHaveAttribute("title", "粘贴（Ctrl+V）");
     const copyIcon = key(COPY_CHAPTER_LABEL).querySelector("svg");
     for (const attribute of ["viewBox", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill", "class"]) {
       expect(icon?.getAttribute(attribute), attribute).toBe(copyIcon?.getAttribute(attribute));
@@ -434,7 +435,8 @@ describe("正文按钮条 · 粘贴", () => {
         CLIPBOARD_READ_DENIED,
       ),
     );
-    expect(CLIPBOARD_READ_DENIED).toContain("⌘V");
+    expect(CLIPBOARD_READ_DENIED).toContain("Ctrl+V");
+    expect(CLIPBOARD_READ_DENIED).not.toContain("⌘");
     // 而且正文一个字都没动——没有半路插进去一个 "undefined"。
     expect(editorBox().textContent).toBe(before);
   });

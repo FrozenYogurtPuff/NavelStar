@@ -1,3 +1,4 @@
+import { REDO_KEYS, UNDO_KEYS, keysLabel } from "../shortcuts";
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { failedLine } from "../failureReason";
@@ -976,10 +977,10 @@ function Toolbar({
           </button>
         </div>
         <div className="flex shrink-0 items-center">
-          <button type="button" aria-label="撤回" title={blocked ?? "撤回（⌘Z）"} disabled={!canUndo || blocked !== null} onMouseDown={keepFocus} onClick={onUndo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
+          <button type="button" aria-label="撤回" title={blocked ?? `撤回（${keysLabel(UNDO_KEYS)}）`} disabled={!canUndo || blocked !== null} onMouseDown={keepFocus} onClick={onUndo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
             <Glyph name="undo" />
           </button>
-          <button type="button" aria-label="重做" title={blocked ?? "重做（⇧⌘Z）"} disabled={!canRedo || blocked !== null} onMouseDown={keepFocus} onClick={onRedo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
+          <button type="button" aria-label="重做" title={blocked ?? `重做（${keysLabel(REDO_KEYS)}）`} disabled={!canRedo || blocked !== null} onMouseDown={keepFocus} onClick={onRedo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
             <Glyph name="redo" />
           </button>
         </div>
@@ -1524,7 +1525,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     }
     remember({ kind: "delete", root: { ...node }, removed, tombstone, focus: { id: node.id, field: "title", caret: "end" } });
     // 单 copy-pass B 段：~~删掉了「X」。⌘Z 撤回。~~
-    say(`已删除「${node.title.trim() || "未命名节点"}」。按 ⌘Z 撤回删除。`);
+    say(`已删除「${node.title.trim() || "未命名节点"}」。按 ${keysLabel(UNDO_KEYS)} 撤回删除。`);
     keepKeyboard();
   };
 
@@ -1942,7 +1943,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     if (batchId === null || pending === null) return false;
     // 记进删之前那一叠的后面，重读换了格以后摆回去（`carryUndo`）。
     carryUndo(record(pending.undo, { kind: "deleteBatch", items: pending.items, label, batch: { id: batchId }, focus: null }));
-    say(`已删除 ${label}。按 ⌘Z 撤回删除。`);
+    say(`已删除 ${label}。按 ${keysLabel(UNDO_KEYS)} 撤回删除。`);
     if (pending.landing !== null) {
       select(pending.landing);
       requestFocus({ id: pending.landing, field: "title", caret: "end" });
@@ -2111,7 +2112,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     if (moveAndRemember(live.id, plan, null)) {
       select(live.id);
       if (before.lineId !== plan.lineId) {
-        say(`挪到了「${present.lines.find((line) => line.id === plan.lineId)?.title ?? "另一条线"}」。⌘Z 撤回。`);
+        say(`挪到了「${present.lines.find((line) => line.id === plan.lineId)?.title ?? "另一条线"}」。${keysLabel(UNDO_KEYS)} 撤回。`);
       }
     }
     keepKeyboard();

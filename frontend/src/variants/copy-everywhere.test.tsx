@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { COPY_SELECTION_LABEL } from "../ManuscriptToolbar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { copyText } from "../copy";
@@ -300,7 +301,8 @@ describe("复制的字对", () => {
     act(() => session().setSelection({ from, to: from + C.length, text: C, paragraphIndex: 1 }));
     // 刚点过还停在 ✓「已复制」：名字看那一个组件这一拍拿到的 `label`。
     const labels = vi.mocked(CopyButton).mock.calls.map(([props]) => props.label);
-    expect(labels).toContain("复制选中的字（⌘C）");
+    // 键照这台电脑印（FINDWRITE 第 6 节）：名字取 `COPY_SELECTION_LABEL` 那一个（jsdom 不是苹果，印 Ctrl+C）。
+    expect(labels).toContain(COPY_SELECTION_LABEL);
     expect(labels).not.toContain("复制本章全文");
     expect(await copied(copyKey())).toBe(C);
   });
