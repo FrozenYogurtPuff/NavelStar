@@ -324,6 +324,15 @@ async function waitForHttp(
 const execFileAsync = promisify(execFile);
 
 /**
+ * 起后端最多等多久（开场那一次、`startBackend()` 重起那一次）。`waitForHttp` 每 100ms 问一次，应答了就往下走，正常情况不多等一毫秒。
+ *
+ * ~~30 秒~~（通读清单 E2，单子 GATEFAST 第 3 节）：11-22 以来 8 轮整门槛红在「后端（uvicorn）在 30000ms 内没有应答」上，7 轮白跑——整门槛
+ * 并行跑满时 python 冷起（导入 FastAPI 和后端那一串模块）被饿着，30 秒不够；这一下红的不是产品。90 秒仍在用例的 180 秒以内。
+ * `waitForGate` / `waitForStep` 那两处 30 秒不是这一类：等的是页面发出去的那一轮走到模型桩的闸上，不是进程冷起，历次门槛输出里一次都没红过。
+ */
+const BACKEND_START_MS = 90_000;
+
+/**
  * 在这一套世界上跑一段 python（造包、造提议、造历史）。**异步跑，不堵这个 playwright worker 的事件循环。**
  *
  * ~~`execFileSync`~~（10-06 拆了）。python 那一步闲着 1–2 秒、并行跑满时 5–10 秒（10-06 量的：负载 55–170），同步跑就把 worker 的事件循环整段
@@ -588,7 +597,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
       Object.assign(env, extraEnv);
     }
     backend = spawnBackend();
-    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn · 起回来那一次）", 30_000);
+    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn · 起回来那一次）", BACKEND_START_MS);
     // 安全线对**每一个**后端进程都成立，不是只对开场那一个。重起的这一个照样点得到
     // 设置面板，照样会写那个文件。
     await assertConfigHome(backendBase, path.join(configHome, "settings.json"));
@@ -665,7 +674,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
   };
 
   try {
-    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn）", 30_000);
+    await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn）", BACKEND_START_MS);
 
     // **安全线，在浏览器打开之前。** 界面上点得到设置面板，而设置面板会写这个文件。
     // 所以这一句必须在任何一个页面存在之前跑完；它红了，这个世界就不该有浏览器。
