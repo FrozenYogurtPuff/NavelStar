@@ -208,3 +208,73 @@ describe("故事线改名", () => {
     expect(lineTitle("l1")).toBe(before);
   });
 });
+
+/**
+ * 大纲页 ⌘Z 一次只撤最近的那一步（单子 UIPOLISH 返修 1）：大纲自己那一叠（节点标题）和底下那一行（线名）领的是同一个号，谁近撤谁。
+ * ~~两边各撤一下~~：作者看到线名回来了，前面改的一个节点也悄悄没了。两种先后各走一遍；一遍从页面上按（window 那一路），一遍在大纲的标题框里按（大纲自己接的那一路）。
+ */
+describe("大纲页 ⌘Z · 只撤最近那一步", () => {
+  const lineTitle = (id: string) => session().planWork.lines.find((one) => one.id === id)?.title;
+  const nodeTitle = (id: string) => session().planWork.nodes.find((one) => one.id === id)?.title;
+  const firstRoot = () => session().planWork.nodes.find((one) => one.lineId === "l1" && one.parentId === null && one.position === 0)!;
+  /** 那个节点自己那一行的标题框（各条线都从「1」数起，按读屏名认会认到好几个）。 */
+  const titleBox = () => {
+    const box = document.querySelector<HTMLTextAreaElement>(`[data-outline-row="${firstRoot().id}"] textarea[aria-label$=" 标题"]`);
+    if (box === null) throw new Error("那个节点的标题框不在");
+    return box;
+  };
+  const undoKey = (target: Element | Window) => fireEvent.keyDown(target, { key: "z", metaKey: true });
+
+  async function editNode(next: string) {
+    const box = titleBox();
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: next } });
+    fireEvent.blur(box);
+    await settle();
+  }
+  async function renameLine(next: string) {
+    fireEvent.doubleClick(document.querySelector<HTMLElement>('[data-line-name="l1"]')!);
+    const field = screen.getByRole("textbox", { name: "故事线名" });
+    fireEvent.change(field, { target: { value: next } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await settle();
+  }
+
+  it("改节点标题 → 改线名 → ⌘Z：只有线名回来；再 ⌘Z：节点标题回来", async () => {
+    open("plan");
+    const node = firstRoot();
+    const [nodeBefore, lineBefore] = [node.title, lineTitle("l1")!];
+    await editNode(`${nodeBefore}（新）`);
+    await renameLine(`${lineBefore}（新）`);
+    expect(nodeTitle(node.id)).toBe(`${nodeBefore}（新）`);
+
+    (document.activeElement as HTMLElement | null)?.blur();
+    undoKey(window);
+    await settle();
+    expect(lineTitle("l1")).toBe(lineBefore);
+    expect(nodeTitle(node.id)).toBe(`${nodeBefore}（新）`);
+
+    undoKey(window);
+    await settle();
+    expect(nodeTitle(node.id)).toBe(nodeBefore);
+    expect(lineTitle("l1")).toBe(lineBefore);
+  });
+
+  it("改线名 → 改节点标题 → 在标题框里 ⌘Z：只有节点标题回来；再 ⌘Z：线名回来", async () => {
+    open("plan");
+    const node = firstRoot();
+    const [nodeBefore, lineBefore] = [node.title, lineTitle("l1")!];
+    await renameLine(`${lineBefore}（新）`);
+    await editNode(`${nodeBefore}（新）`);
+
+    undoKey(titleBox());
+    await settle();
+    expect(nodeTitle(node.id)).toBe(nodeBefore);
+    expect(lineTitle("l1")).toBe(`${lineBefore}（新）`);
+
+    undoKey(titleBox());
+    await settle();
+    expect(lineTitle("l1")).toBe(lineBefore);
+    expect(nodeTitle(node.id)).toBe(nodeBefore);
+  });
+});

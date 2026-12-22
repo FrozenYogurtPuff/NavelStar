@@ -28,15 +28,34 @@ function typingNow(): boolean {
   );
 }
 
+/**
+ * 撤最近那一下：登记着的里头号最大的那一笔跑（交回跑没跑）。**不看焦点**——给自己接了 ⌘Z 的那几处用（大纲页的标题框、摘要框、行：焦点在大纲里时
+ * ⌘Z 归大纲，可最近那一步可能记在底下那一行，单子 UIPOLISH 返修 1「⌘Z 一次只撤最近的那一步，不管那一步记在哪一边」）。
+ */
+export function runLatestUndo(): boolean {
+  let latest: Entry | null = null;
+  for (const entry of live.values()) if (latest === null || entry.at > latest.at) latest = entry;
+  if (latest === null) return false;
+  latest.run();
+  return true;
+}
+/** 已经挑过、跑过的那几下 ⌘Z（`claimUndoKey`）：window 上这一个 keydown 不再撤第二步。 */
+const claimed = new WeakSet<Event>();
+/**
+ * 大纲页自己接了这一下 ⌘Z、已经走 `runLatestUndo` 挑过：记下这一个原生事件，冒到 window 上时这里不再撤一次。~~不记~~：大纲撤一步、这里又撤一步，
+ * 一下撤两步（UIPOLISH 返修 1）。只认记下的那几个，不认 `defaultPrevented`——别的页拦了 ⌘Z 的照旧，不改它们。
+ */
+export function claimUndoKey(event: Event): void {
+  claimed.add(event);
+}
 function onKey(event: KeyboardEvent) {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
   if (event.key !== "z" && event.key !== "Z") return;
+  if (claimed.has(event)) return;
   if (typingNow()) return;
-  let latest: Entry | null = null;
-  for (const entry of live.values()) if (latest === null || entry.at > latest.at) latest = entry;
-  if (latest === null) return;
+  if (live.size === 0) return;
   event.preventDefault();
-  latest.run();
+  runLatestUndo();
 }
 
 /**

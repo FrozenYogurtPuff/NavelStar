@@ -1,4 +1,5 @@
 import type { DeletionItem } from "../deleteMany";
+import { nextUndoStamp } from "../variants/worldUndo";
 import type { FieldValue, PlanNode } from "../types";
 import type { Placement } from "./outlineModel";
 
@@ -33,12 +34,19 @@ export type FieldPatch = Partial<Pick<PlanNode, "title" | "body" | "timePointId"
 /** 删除那一刻的墓碑：`undefined` 是删除还没落定（id 还没交回来），`null` 是落定了但没拿到。 */
 export type TombstoneHold = { id: string | null | undefined };
 
-export type UndoStep =
+export type UndoStep = (
   | { kind: "create"; node: PlanNode; focus: FocusTarget | null }
   | { kind: "fields"; id: string; before: FieldPatch; after: FieldPatch; focus: FocusTarget | null }
   | { kind: "move"; id: string; before: Placement; after: Placement; focus: FocusTarget | null }
   | { kind: "delete"; root: PlanNode; removed: PlanNode[]; tombstone: TombstoneHold; focus: FocusTarget | null }
-  | { kind: "deleteBatch"; items: readonly DeletionItem[]; label: string; batch: TombstoneHold; focus: FocusTarget | null };
+  | { kind: "deleteBatch"; items: readonly DeletionItem[]; label: string; batch: TombstoneHold; focus: FocusTarget | null }
+) & {
+  /**
+   * 这一步是第几下（`worldUndo.ts` 的 `nextUndoStamp`，同底下那一行「撤回删除 / 撤销」那一叠领的是同一个号）：⌘Z 拿它和那一叠比谁更近（UIPOLISH 返修 1）。
+   * 记下、并进上一步（连着打字）、重做回来的那一刻领；`record` / `takeRedo` 写，别处不写。
+   */
+  at?: number;
+};
 
 export type UndoState = {
   past: UndoStep[];
@@ -56,10 +64,10 @@ export const EMPTY_UNDO: UndoState = { past: [], future: [], typing: null };
 export function record(state: UndoState, step: UndoStep, typing: string | null = null): UndoState {
   const top = state.past[state.past.length - 1];
   if (typing !== null && typing === state.typing && top?.kind === "fields" && step.kind === "fields" && top.id === step.id) {
-    const merged: UndoStep = { ...top, after: { ...top.after, ...step.after } };
+    const merged: UndoStep = { ...top, after: { ...top.after, ...step.after }, at: nextUndoStamp() };
     return { past: [...state.past.slice(0, -1), merged], future: [], typing };
   }
-  return { past: [...state.past, step], future: [], typing };
+  return { past: [...state.past, { ...step, at: nextUndoStamp() }], future: [], typing };
 }
 
 /** 这一段打字到此为止（离开了那个框）：下一次再打，哪怕还是同一格，也另起一步。 */
@@ -77,5 +85,7 @@ export function takeUndo(state: UndoState): { state: UndoState; step: UndoStep }
 export function takeRedo(state: UndoState): { state: UndoState; step: UndoStep } | null {
   const [step, ...rest] = state.future;
   if (step === undefined) return null;
+  // 重做回来就是最近的那一下：换一个新号（就地写，撤回那一路靠这一步的身份认它）。
+  step.at = nextUndoStamp();
   return { state: { past: [...state.past, step], future: rest, typing: null }, step };
 }

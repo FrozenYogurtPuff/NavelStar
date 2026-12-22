@@ -43,6 +43,7 @@ import { LockButton, LockToggle, lockLookOf } from "../variants/LockToggle";
 import { ChapterNameField } from "../variants/NameField";
 import { RowMenu, useRowMenu } from "../variants/RowMenu";
 import { useStructureEdits } from "../variants/structureEdits";
+import { claimUndoKey, runLatestUndo, useWorldUndo } from "../variants/worldUndo";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
@@ -1687,6 +1688,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     say(`已撤回删除 ${step.label}。`);
   };
 
+  /*
+    ⌘Z 只撤**最近的那一步**，不管它记在大纲这一叠还是底下那一行（改线名、上下移卷、删线、删卷……，`DeleteUndoBar`）（单子 UIPOLISH 返修 1）。
+    ~~焦点在大纲里时大纲撤一步、底下那一行听 window 也撤一步~~：作者看到的是线名回来了，前面改的一个节点也悄悄没了。
+    两叠领的是同一个号（`nextUndoStamp`）：大纲把自己栈顶那一步登记进同一张表（`useWorldUndo`），按键时挑号最大的那一笔跑（`runLatestUndo`），
+    这一下记成已接过（`claimUndoKey`），冒到 window 上那一个不再撤。重做（⇧⌘Z）照旧只管大纲自己这一叠（底下那一行没有重做）。
+  */
+  const undoTop = undoSlot.state.past[undoSlot.state.past.length - 1];
+  useWorldUndo(undoTop?.at ?? null, () => travel("undo"));
+  const undoLatest = (event: Event) => {
+    claimUndoKey(event);
+    if (!runLatestUndo()) travel("undo");
+  };
+
   const travel = (direction: "undo" | "redo") => {
     if (blocked()) return;
     const taken = direction === "undo" ? takeUndo(undoRef.current) : takeRedo(undoRef.current);
@@ -1725,7 +1739,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const here: FocusTarget = { id, field: "title", caret: field.selectionStart ?? 0 };
     if (isMod(event) && !event.altKey && (event.key === "z" || event.key === "Z")) {
       event.preventDefault();
-      travel(event.shiftKey ? "redo" : "undo");
+      if (event.shiftKey) travel("redo");
+      else undoLatest(event.nativeEvent);
       return;
     }
     if (isMod(event) && !event.altKey && (event.key === "y" || event.key === "Y")) {
@@ -1790,7 +1805,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const here: FocusTarget = { id, field: "body", caret: field.selectionStart ?? 0 };
     if (isMod(event) && !event.altKey && (event.key === "z" || event.key === "Z")) {
       event.preventDefault();
-      travel(event.shiftKey ? "redo" : "undo");
+      if (event.shiftKey) travel("redo");
+      else undoLatest(event.nativeEvent);
       return;
     }
     if (event.key === "Escape") {
@@ -2074,7 +2090,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const key = event.key.toLowerCase();
     if (key === "z") {
       event.preventDefault();
-      travel(event.shiftKey ? "redo" : "undo");
+      if (event.shiftKey) travel("redo");
+      else undoLatest(event.nativeEvent);
     } else if (key === "y") {
       event.preventDefault();
       travel("redo");
