@@ -8,6 +8,7 @@ import { blockedBefore, settleBeforeLeaving } from "../packages/library";
 import { useLiveLock, useSession } from "../session";
 import { useCollabDockRoot } from "../variants/collabDockRoot";
 import { useWorldUndo } from "../variants/worldUndo";
+import { failedLine } from "../failureReason";
 import { actionFailedLine } from "./versions";
 import {
   batchUndoFailedLine,
@@ -81,6 +82,18 @@ export function DeleteUndoBar() {
 
   const undo = async (entry: DeleteUndoEntry) => {
     if (busy) return;
+    // 改名、上下移那一笔（`entry.change`）：拦法同那一下本身（画着 AI 影子、只能看），说「撤销」；不等写入链——反着那一笔照样排进写入链、在原来那一笔后面发。
+    const change = entry.change;
+    if (change !== undefined) {
+      if (session.writeLocked) {
+        setNote(lock.step("撤销"), true);
+        return;
+      }
+      dropDeleteUndo(entry);
+      const done = change.revert();
+      setNote(done === true ? change.undone : failedLine("撤销失败：", done), done !== true);
+      return;
+    }
     const blocked = session.writeLocked ? lock.step("撤回删除") : askBlocked;
     if (blocked !== null) {
       setNote(blocked, true);

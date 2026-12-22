@@ -26,6 +26,17 @@ export type DeleteUndoEntry = {
    * 撤回是整批拿回（`POST /deletions/{batchId}/restore`），一下回来；`label` 是数（「108 章」「108 章、2 个时间点」，`batchLabel`），那几句不加书名号。
    */
   readonly batch?: true;
+  /**
+   * 不是删除、是一下能原样反着写回去的改动（卷改名、卷上移 / 下移、故事线改名，单子 UIPOLISH 1「能撤销」）：没有墓碑，撤回 = 调 `revert`（反着再写一笔，
+   * 走写入链、进历史，同那一下本身）。三句话各自给：做完那一句、撤回那一颗、撤回成了那一句。`revert` 回 `false` 是没撤成（那一样已经不在了、被拦了），
+   * 回一句原因的话就说那一句。
+   */
+  readonly change?: {
+    readonly done: string;
+    readonly undoLabel: string;
+    readonly undone: string;
+    readonly revert: () => true | string;
+  };
 };
 
 let stack: readonly DeleteUndoEntry[] = [];
@@ -76,6 +87,13 @@ export async function deleteBatchWithUndo(label: string, run: () => Promise<stri
   if (batchId === null) return false;
   set([...stack, { at: nextUndoStamp(), label, tombstone: { id: batchId }, batch: true }]);
   return true;
+}
+
+/**
+ * 记一下能反着写回去的改动（`DeleteUndoEntry.change`）：底下那一行说 `done`，「撤销」那一颗 / ⌘Z 调 `revert`。同删除那一叠，后做的先撤。
+ */
+export function recordChangeUndo(label: string, change: NonNullable<DeleteUndoEntry["change"]>): void {
+  set([...stack, { at: nextUndoStamp(), label, tombstone: { id: null }, change }]);
 }
 
 /** 撤掉（或放弃）这一笔。 */
@@ -136,9 +154,12 @@ export const notDeletedLine = (label: string): string => `删除「${label}」�
  * 底下那一行的三句，一笔一批时换成数的说法（PLAN 5.1：「已删除 108 章 · 撤回删除 ×」，混类「已删除 108 章、2 个时间点」）：数不加书名号，撤回那一颗只写「撤回删除」
  * （后面再接一遍「108 章」是重复）。单删一样照旧（`deletedLine` / `undoDeleteLabel` / `undoneLine`）。
  */
-export const entryDeletedLine = (entry: DeleteUndoEntry): string => (entry.batch ? `已删除 ${entry.label}` : deletedLine(entry.label));
-export const entryUndoLabel = (entry: DeleteUndoEntry): string => (entry.batch ? "撤回删除" : undoDeleteLabel(entry.label));
-export const entryUndoneLine = (entry: DeleteUndoEntry): string => (entry.batch ? `已撤回删除 ${entry.label}。` : undoneLine(entry.label));
+export const entryDeletedLine = (entry: DeleteUndoEntry): string =>
+  entry.change !== undefined ? entry.change.done : entry.batch ? `已删除 ${entry.label}` : deletedLine(entry.label);
+export const entryUndoLabel = (entry: DeleteUndoEntry): string =>
+  entry.change !== undefined ? entry.change.undoLabel : entry.batch ? "撤回删除" : undoDeleteLabel(entry.label);
+export const entryUndoneLine = (entry: DeleteUndoEntry): string =>
+  entry.change !== undefined ? entry.change.undone : entry.batch ? `已撤回删除 ${entry.label}。` : undoneLine(entry.label);
 /** 撤回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
 export const UNDO_FAILED = "撤回删除失败：";
 /** 整批拿不回那一句（底下那一行、设定卡页那一行共用）：带上对不上的是哪一样——「撤回删除失败（「第4章 南市」）：〈原因〉」；认不出是哪一样就照单个那一句。 */

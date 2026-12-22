@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -39,6 +40,9 @@ import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph } from "../ui";
 import { LockButton, LockToggle, lockLookOf } from "../variants/LockToggle";
+import { ChapterNameField } from "../variants/NameField";
+import { RowMenu, useRowMenu } from "../variants/RowMenu";
+import { useStructureEdits } from "../variants/structureEdits";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
@@ -1132,6 +1136,48 @@ const refusal = (why: string): WriteRefusal => ({ why, wait: false });
 
 export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFrame }) {
   const session = useSession();
+  /*
+    故事线改名（单子 UIPOLISH 1）：左栏那一行右键「重命名」、正页段头的线名双击或右键「重命名」，都在原地改，回车 / ✓ 存、Esc / 点别处退回（`ChapterNameField`，
+    同章、卷）。拦、写、撤销在 `useStructureEdits`（同卷）。改名那一阵左栏那一行和段头只有一处是框：哪一处开的就是哪一处（`renamingLine.at`）。
+  */
+  const edits = useStructureEdits();
+  const lineMenu = useRowMenu();
+  const [lineMenuId, setLineMenuId] = useState<string | null>(null);
+  const [renamingLine, setRenamingLine] = useState<{ id: string; at: "rail" | "head" } | null>(null);
+  const [lineDraft, setLineDraft] = useState("");
+  const lineNameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (renamingLine === null) return;
+    lineNameRef.current?.focus({ preventScroll: true });
+    lineNameRef.current?.select();
+  }, [renamingLine]);
+  const startLineRename = (id: string, at: "rail" | "head") => {
+    if (edits.blocked("重命名") !== null) return;
+    setLineDraft(session.planWork.lines.find((one) => one.id === id)?.title ?? "");
+    setRenamingLine({ id, at });
+  };
+  const confirmLineName = (id: string) => {
+    if (edits.blocked("重命名") !== null) return;
+    setRenamingLine(null);
+    edits.renameLine(id, lineDraft.trim());
+  };
+  const lineNameField = (id: string, lead: ReactNode, className: string, inputClassName: string) => (
+    <ChapterNameField
+      lead={lead}
+      label="故事线名"
+      inputRef={lineNameRef}
+      value={lineDraft}
+      onChange={setLineDraft}
+      onConfirm={() => confirmLineName(id)}
+      onCancel={() => setRenamingLine(null)}
+      className={className}
+      inputClassName={inputClassName}
+    />
+  );
+  const openLineMenu = (id: string, at: "rail" | "head", event: ReactMouseEvent) => {
+    setLineMenuId(`${at}:${id}`);
+    lineMenu.open(event);
+  };
   // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
   const shownData = useDataColor();
   const work = session.planWork;
@@ -2274,7 +2320,17 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                   底下那一行撤回），锁同一个目标（`story_line`）。~~侧栏不放锁、不放删除~~：10-21 那次把锁挪去段头是 fe 为了让开版式（85b2428），不是作者定的。
                   画着 AI 影子时不画 ×（大纲只读）。
                 */}
-                <div className="group/railline relative">
+                <div className="group/railline relative" onContextMenu={(event) => openLineMenu(line.id, "rail", event)}>
+                {renamingLine?.id === line.id && renamingLine.at === "rail" ? (
+                  lineNameField(
+                    line.id,
+                    <span className={LIST_ROW_MARK}>
+                      <ListDot color={line.color} />
+                    </span>,
+                    `${LIST_ROW} w-[calc(100%-20px)]`,
+                    "min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-(color:--c-4d4540) outline-none",
+                  )
+                ) : (
                 <button
                   type="button"
                   data-live-mark={mark?.of}
@@ -2302,6 +2358,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                     {countOf(line.id)} 个节点
                   </span>
                 </button>
+                )}
                 <span data-rail-line-actions={line.id} className="pointer-events-none absolute right-[16px] top-1/2 flex -translate-y-1/2 items-center gap-0.5">
                   {!locked && (
                     <button
@@ -2368,7 +2425,24 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           </button>
         ) : null}
         <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: shownData(line.color) }} />
-        <h2 title={line.title} className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
+        {renamingLine?.id === line.id && renamingLine.at === "head" ? (
+          lineNameField(
+            line.id,
+            null,
+            "flex min-w-0 flex-1 items-center gap-1.5 pr-0.5",
+            `min-w-0 flex-1 border-0 bg-transparent p-0 font-serif text-(color:--c-2d3733) outline-none ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`,
+          )
+        ) : (
+          <h2
+            title={line.title}
+            data-line-name={line.id}
+            onDoubleClick={() => startLineRename(line.id, "head")}
+            onContextMenu={(event) => openLineMenu(line.id, "head", event)}
+            className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}
+          >
+            {line.title}
+          </h2>
+        )}
         {/*
           节点模板那一枚小签，一直摆着（作者 10-21：「故事计划里的故事线，模板还有字段在前端无法修改，只能ai改吗？这个应该前端也支持修改的。」）：
           前端本来就能改，入口是右边那颗齿轮，可它和「＋ 在末尾添节点」「×」一起平时透明、指到这一行才出来，颜色又淡，作者找不到。小签写这条线
@@ -2647,9 +2721,18 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     return { label: "故事线", items, pick: stripPick };
   }, [inStrip, present, viewKey, shownList, stripPick]);
 
+  const menuLine = lineMenuId === null ? undefined : lines.find((one) => lineMenuId.endsWith(`:${one.id}`));
   return (
     <RowCtx.Provider value={rowCtx}>
       {frame({ rail, pane, strip })}
+      {lineMenu.menu !== null && menuLine !== undefined && lineMenuId !== null && (
+        <RowMenu
+          label={`故事线「${menuLine.title}」的菜单`}
+          at={lineMenu.menu}
+          onClose={lineMenu.close}
+          items={[{ label: "重命名", blocked: edits.blocked("重命名"), act: () => startLineRename(menuLine.id, lineMenuId.startsWith("rail:") ? "rail" : "head") }]}
+        />
+      )}
       {drag !== null &&
         dragged !== undefined &&
         createPortal(
