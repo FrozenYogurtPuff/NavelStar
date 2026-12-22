@@ -7,6 +7,7 @@ import { railItem } from "./lib/nav";
 import { enterFromDirectory } from "./lib/openThread";
 import { openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar";
 import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { WRITE_DELAY } from "../src/api/writeDelay";
 
 /**
  * 采纳搬到后端 · 第 4 批（正文两类 `text.replace` / `text.insert`，单子 order-adopt-b4），真浏览器 + 真后端（`startDecideWorld`，照稿子的模型）：
@@ -329,8 +330,51 @@ async function aiAdoptsWhileSaveInFlight(page: Page, world: World) {
 }
 
 /**
- * 作者那一笔还压在防抖里（没进写入链）：一直打字，每两下之间不到防抖那 300 毫秒（`WRITE_DELAY`），直到书里是 AI 那一份、而且页面接过书（清单上「已采纳」）
- * 之后再停手。这一段里一笔 `PUT /chapters/c3/text` 都不许发出去——发出去了就不是这一种时机了（红在这里，不是红在后面）。停手之后那一笔照防抖发、带的是原来
+ * 把页面里写入防抖那一下（`setTimeout(…, WRITE_DELAY)`，`api/writeQueue.ts`；全仓只有它是 300 毫秒）扣住：扣着的时候它不到点、不发，`clearTimeout` 照样撤得掉
+ * （每敲一个字撤掉上一个、排一个新的）；放开时扣着的那一个当场到点。交回放开的办法。
+ *
+ * FINDWRITE 第 7 节：~~一直打字、每两下之间不到 300 毫秒，靠墙钟保证那一笔还在防抖里~~——机器慢过 300 毫秒，那一笔自己就发出去了，前提不成立就红
+ * （GATEFAST 复核：打字途中停 400 毫秒复现）。扣住以后「还压在防抖里」由测试说了算；产品的 300 毫秒没动。
+ */
+async function holdWriteDebounce(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate((delay) => {
+    type Held = { on: boolean; fns: Map<number, () => void> };
+    const win = window as unknown as { __debounceHold?: Held };
+    if (win.__debounceHold === undefined) {
+      const hold: Held = { on: false, fns: new Map() };
+      win.__debounceHold = hold;
+      const realSet = window.setTimeout.bind(window);
+      const realClear = window.clearTimeout.bind(window);
+      let next = -1;
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+        if (hold.on && ms === delay && typeof fn === "function") {
+          const id = next--;
+          hold.fns.set(id, () => (fn as (...rest: unknown[]) => void)(...args));
+          return id;
+        }
+        return realSet(fn, ms, ...args);
+      }) as typeof window.setTimeout;
+      window.clearTimeout = ((id?: number) => {
+        if (id !== undefined && hold.fns.delete(id)) return;
+        realClear(id);
+      }) as typeof window.clearTimeout;
+    }
+    win.__debounceHold.on = true;
+  }, WRITE_DELAY);
+  return async () => {
+    await page.evaluate(() => {
+      const hold = (window as unknown as { __debounceHold: { on: boolean; fns: Map<number, () => void> } }).__debounceHold;
+      hold.on = false;
+      const due = [...hold.fns.values()];
+      hold.fns.clear();
+      for (const fn of due) window.setTimeout(fn, 0);
+    });
+  };
+}
+
+/**
+ * 作者那一笔还压在防抖里（没进写入链）：一直打字，防抖那一下扣住（`holdWriteDebounce`），直到书里是 AI 那一份、而且页面接过书（清单上「已采纳」）
+ * 之后再停手、放开。这一段里一笔 `PUT /chapters/c3/text` 都不许发出去——发出去了就不是这一种时机了（红在这里，不是红在后面）。放开之后那一笔照防抖发、带的是原来
  * 那一份当底稿，撞 409。
  */
 async function aiAdoptsWhileTypingInDebounce(page: Page, world: World) {
@@ -344,6 +388,7 @@ async function aiAdoptsWhileTypingInDebounce(page: Page, world: World) {
   await editor(page).click();
   await page.keyboard.press("ControlOrMeta+End");
   const before = textSaves(sent).length;
+  const release = await holdWriteDebounce(page);
   const answered = page.waitForResponse(
     (response) => response.url().endsWith("/api/chapters/c3/text") && response.request().method() === "PUT",
     { timeout: 60_000 },
@@ -364,6 +409,8 @@ async function aiAdoptsWhileTypingInDebounce(page: Page, world: World) {
     await page.waitForTimeout(60);
   }
   expect(await statusOf(world, await itemIdOf(card))).toBe("adopted");
+  expect(textSaves(sent).length, "放开之前那一笔保存发出去了").toBe(before);
+  await release();
   const response = await answered;
   expect(response.status()).toBe(409);
   const sentBody = response.request().postDataJSON() as { text: string; base?: { text?: string } };
