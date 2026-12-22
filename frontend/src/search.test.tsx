@@ -1007,3 +1007,78 @@ describe("全书搜索 · 停一下再发、输入法、旧结果（EXP-BATCH45 
   });
 });
 
+/**
+ * 搜索框能用键盘（单子 FINDWRITE 第 4 节）：⌘K 打开再按 Esc，光标回到打开之前那一处（正文里就是原来那个字后面）；上下键选结果、回车打开，
+ * 选中的那条看得见（`data-search-active`）；输入法组字时上下键、回车是输入法的。
+ */
+describe("全书搜索 · 键盘", () => {
+  function renderWrite() {
+    render(
+      <SessionProvider work={work} initialSurface="write">
+        <Shell />
+      </SessionProvider>,
+    );
+  }
+  const searchBox = () => screen.getByRole("textbox", { name: SEARCH_BOX_LABEL });
+  const editor = () => screen.getByRole("textbox", { name: "章节正文" });
+  const active = () => document.querySelector("[data-search-active]")?.getAttribute("aria-label") ?? null;
+
+  it("⌘K 打开、Esc 关掉：焦点回正文，光标回到原来那个字后面", () => {
+    stubSearch();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    renderWrite();
+    const box = editor();
+    act(() => box.focus());
+    const node = box.querySelector("p")?.firstChild ?? box.firstChild;
+    expect(node).not.toBeNull();
+    const caret = document.createRange();
+    caret.setStart(node!, 3);
+    caret.collapse(true);
+    act(() => {
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(caret);
+    });
+    fireEvent.keyDown(box, { key: "k", metaKey: true });
+    expect(searchBox()).toHaveFocus();
+    fireEvent.keyDown(searchBox(), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL })).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    const now = window.getSelection()!.getRangeAt(0);
+    expect([now.startContainer, now.startOffset, now.collapsed]).toEqual([node, 3, true]);
+  });
+
+  it("上下键选、回车打开选着的那一条；选着的那条标出来；到头不绕回去", async () => {
+    stubSearch();
+    renderWrite();
+    fireEvent.click(screen.getByRole("button", { name: /搜索全书/ }));
+    typeQuery("青绫");
+    await screen.findByRole("list", { name: "搜索结果" });
+    expect(active()).toBe(HIT_LABELS[0]);
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    expect(active()).toBe(HIT_LABELS[1]);
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    expect(active()).toBe(HIT_LABELS[2]);
+    fireEvent.keyDown(searchBox(), { key: "ArrowUp" });
+    expect(active()).toBe(HIT_LABELS[1]);
+    // 第二条是设定「沈砚」：回车打开它（去世界观页那张卡），搜索收起；不是「点不过去」。
+    fireEvent.keyDown(searchBox(), { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL })).not.toBeInTheDocument();
+    expect(screen.queryByText(SEARCH_STRANDED_NOTICE)).not.toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "设定标题" })).toHaveValue("沈砚");
+  });
+
+  it("输入法组字时上下键、回车不接：选着的不动，搜索不收", async () => {
+    stubSearch();
+    renderWrite();
+    fireEvent.click(screen.getByRole("button", { name: /搜索全书/ }));
+    typeQuery("青绫");
+    await screen.findByRole("list", { name: "搜索结果" });
+    fireEvent.compositionStart(searchBox());
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown", isComposing: true });
+    fireEvent.keyDown(searchBox(), { key: "Enter", isComposing: true, keyCode: 229 });
+    fireEvent.compositionEnd(searchBox(), { data: "" });
+    expect(active()).toBe(HIT_LABELS[0]);
+    expect(searchBox()).toBeInTheDocument();
+  });
+});

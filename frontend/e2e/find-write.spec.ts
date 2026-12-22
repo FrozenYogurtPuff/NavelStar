@@ -12,6 +12,7 @@ import { railItem } from "./lib/nav";
  * 2. 点正文命中：到那一章、滚到中的那一句（三百段的章，第 250 段），那几个字亮一下，光标在那几个字后面（接着打字就落在那里）。拍图。
  *    守则、时间点的命中落到那一条 / 那一格：亮一下、光标在中的字后面。
  * 3. 刷新以后回到上次写的地方：还是那一章、滚到那里、光标在那里（接着打字落在原处）。
+ * 4. ⌘K 打开再按 Esc，光标回到原来那个字后面；上下键选结果、回车打开。
  *
  * 不拦网络：开页之前用真的写入端点写长章、建守则、写时间点的说明。截图放 `.tmp/find-write/`（交活时拷进 worker-out/findwrite/shots/），1440×900。
  */
@@ -186,4 +187,40 @@ test("刷新以后回到上次写的地方：还是那一章、滚到那里、�
   await expect.poll(() => caretOffset(page)).toEqual(before);
   await page.keyboard.insertText("☆");
   await expect(editor(page)).toContainText("第200段，☆巡夜司");
+});
+
+test("⌘K 打开再按 Esc：光标回到原来那个字后面；上下键选结果、回车打开", async ({ page }) => {
+  await seedLongChapter(page);
+  await page.goto(world.baseURL);
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("南市", { exact: true }).first().click();
+  await expect(editor(page)).toContainText("第300段");
+  await editor(page).evaluate((root) => {
+    (root as HTMLElement).focus();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const first = walker.nextNode() as Text;
+    getSelection()!.collapse(first, 3);
+  });
+  const before = await caretOffset(page);
+  await page.keyboard.press(HOTKEY);
+  await expect(searchBox(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(searchBox(page)).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+  expect(await caretOffset(page)).toEqual(before);
+  await page.keyboard.insertText("◇");
+  await expect(editor(page)).toContainText("第1段◇，");
+
+  // 上下键选、回车打开。
+  const list = await search(page, "青绫");
+  const active = list.locator("[data-search-active]");
+  const rows = list.getByRole("button");
+  await expect(active).toHaveCount(1);
+  await expect(active).toHaveAttribute("aria-label", (await rows.nth(0).getAttribute("aria-label"))!);
+  await page.keyboard.press("ArrowDown");
+  const second = (await rows.nth(1).getAttribute("aria-label"))!;
+  await expect(active).toHaveAttribute("aria-label", second);
+  await expect(active).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(searchBox(page)).toHaveCount(0);
 });
