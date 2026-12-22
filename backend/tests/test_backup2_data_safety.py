@@ -124,8 +124,8 @@ def test_opening_an_old_book_from_several_places_at_once_upgrades_it_once(works:
         _old_book(book, upto)
         barrier = threading.Barrier(6)
 
-        def open_it(target: Path = book) -> None:
-            barrier.wait()
+        def open_it(target: Path = book, gate: threading.Barrier = barrier) -> None:
+            gate.wait()
             try:
                 load_work(target)
             except Exception as error:  # noqa: BLE001 — 什么错都要记下来

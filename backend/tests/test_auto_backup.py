@@ -263,7 +263,8 @@ def test_a_turn_from_an_outside_ai_tool_over_mcp_is_backed_up(app: FastAPI, clie
 
     async def turn() -> None:
         async with Client(app.state.mcp.server, mode="auto", client_info=Implementation(name="claude-code", version="9.9")) as mcp:
-            started = json.loads((await mcp.call_tool("start_turn", {"author_message": "看看第四章"})).content[0].text)
+            opened: Any = await mcp.call_tool("start_turn", {"author_message": "看看第四章"})
+            started = json.loads(opened.content[0].text)
             await mcp.call_tool("end_turn", {"turn": started["turn"], "reply": "MCP 那边回的一句：第四章读过了。"})
 
     dial.now = T0 + 60
@@ -663,8 +664,17 @@ def test_with_no_backup_folder_nothing_is_backed_up_nothing_is_read_and_the_butt
     """判据：没设备份文件夹：后台看一眼什么都不读（不算指纹、不起线程）、书架上不画那一行（`off`）、「立即备份」拒（`backup_root_unset`）。"""
     assert _ok(client.get("/settings/backup-root")) == {"backupRoot": "", "effective": "", "exists": False}
     read: list[Any] = []
-    monkeypatch.setattr(auto_backup, "fingerprint", lambda package: read.append(package) or "x")
-    monkeypatch.setattr(auto_backup, "_start", lambda *args: read.append(args) or True)
+
+    def fingerprint(package: Any) -> str:
+        read.append(package)
+        return "x"
+
+    def start(*args: Any) -> bool:
+        read.append(args)
+        return True
+
+    monkeypatch.setattr(auto_backup, "fingerprint", fingerprint)
+    monkeypatch.setattr(auto_backup, "_start", start)
     _write(client, "没设文件夹。")
     _look(app)
     assert read == []

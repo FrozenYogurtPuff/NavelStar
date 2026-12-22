@@ -459,9 +459,7 @@ def _migration_2(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
-_MIGRATION_2_STATEMENTS = tuple(
-    statement.strip()
-    for statement in """
+_MIGRATION_2_SCRIPT = """
         CREATE TABLE IF NOT EXISTS concept (
           id TEXT PRIMARY KEY,
           title TEXT NOT NULL,
@@ -496,9 +494,8 @@ _MIGRATION_2_STATEMENTS = tuple(
         CREATE INDEX IF NOT EXISTS ix_relation_exists_until ON relation(exists_until);
         INSERT OR IGNORE INTO schema_migration(version, applied_at)
           VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
-        """.split(";")
-    if statement.strip()
-)
+        """
+_MIGRATION_2_STATEMENTS = tuple(statement.strip() for statement in _MIGRATION_2_SCRIPT.split(";") if statement.strip())
 
 
 MIGRATIONS: dict[int, Migration] = {
