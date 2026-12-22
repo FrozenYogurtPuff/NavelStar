@@ -210,6 +210,13 @@ describe("顶栏那颗点 · 防抖窗口里也得说实话", () => {
     const session = mount();
     const [first] = session().planWork.materials;
 
+    /*
+      **防抖那 300 毫秒用假的计时器钉住**（同下一条；FINDWRITE 第 7 节）。~~按真时钟等~~：机器慢过 300 毫秒（改资料到下面那句断言之间墙上走过 300 毫秒），
+      合并器到点自己把那一笔发出去了，「一个请求都还没发」这个前提不成立、这一条就红（GATEFAST 复核，改资料之后同步空转 400 毫秒复现）。钉住以后
+      「还等在防抖里」由测试说了算：不推时间它就一直等着，到 `flushMaterialWrites()` 才发。挂载照旧用真计时器，钉在挂载之后。
+    */
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
     act(() => {
       session().updateMaterial(first.id, { body: "刚敲进去的一句" });
     });
@@ -237,6 +244,9 @@ describe("顶栏那颗点 · 防抖窗口里也得说实话", () => {
       session().flushMaterialWrites();
       for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
     });
+    } finally {
+      vi.useRealTimers();
+    }
     await waitFor(() => expect(dot()).toContain("已保存"));
   });
 

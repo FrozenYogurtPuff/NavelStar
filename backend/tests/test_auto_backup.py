@@ -143,6 +143,17 @@ def _backed_text(folder: Path, tmp_path: Path, stem: str = "巡夜录", day: str
     return _chapter_text(_unzip_db(folder / stem / f"{stem}-{day}.zip", "work.sqlite3", scratch))
 
 
+def _newest_text(folder: Path, tmp_path: Path, stem: str = "巡夜录") -> str | None:
+    """最新那一份备份里的字；一份都没有 → None。给起真进程的那两条用：子进程按这台机器的日历起文件名，conftest 钉的 UTC 管不到它
+    （~~按 UTC 的日子找文件~~：东八区 0 点到 8 点跑必红，12-23 门槛红过）。文件名上的日子由上面拨钟的那些条管。"""
+    made = sorted((folder / stem).glob(f"{stem}-*.zip"), key=lambda path: path.stat().st_mtime)
+    if not made:
+        return None
+    scratch = tmp_path / "unzipped"
+    scratch.mkdir(exist_ok=True)
+    return _chapter_text(_unzip_db(made[-1], "work.sqlite3", scratch))
+
+
 def _shelf(client: TestClient) -> dict[str, dict[str, Any]]:
     return {one["name"]: one["backup"] for one in _ok(client.get("/packages"))["details"]}
 
@@ -498,8 +509,7 @@ def test_ctrl_c_in_a_terminal_backs_up_the_last_words(tmp_path: Path) -> None:
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
-    day = f"{datetime.now().astimezone(UTC):%Y%m%d}"
-    assert _backed_text(folder, tmp_path, day=day) == "按 Ctrl+C 前最后一句。", log.read_text(errors="replace")[-3000:]
+    assert _newest_text(folder, tmp_path) == "按 Ctrl+C 前最后一句。", log.read_text(errors="replace")[-3000:]
 
 
 def test_a_killed_process_is_caught_up_as_soon_as_the_book_opens_again(tmp_path: Path) -> None:
@@ -515,18 +525,15 @@ def test_a_killed_process_is_caught_up_as_soon_as_the_book_opens_again(tmp_path:
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
-    day = f"{datetime.now().astimezone(UTC):%Y%m%d}"
-    sub = folder / "巡夜录"
-    first = sub / f"巡夜录-{day}.zip"
-    assert not first.exists() or _backed_text(folder, tmp_path, day=day) != "强杀前最后一句。"
+    assert _newest_text(folder, tmp_path) != "强杀前最后一句。"
     again, _, _, _ = _spawn(tmp_path, folder)
     try:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            if first.exists() and _backed_text(folder, tmp_path, day=day) == "强杀前最后一句。":
+            if _newest_text(folder, tmp_path) == "强杀前最后一句。":
                 break
             time.sleep(0.3)
-        assert _backed_text(folder, tmp_path, day=day) == "强杀前最后一句。", log.read_text(errors="replace")[-3000:]
+        assert _newest_text(folder, tmp_path) == "强杀前最后一句。", log.read_text(errors="replace")[-3000:]
     finally:
         os.killpg(again.pid, signal.SIGINT)
         _wait_exit(again, 20)
