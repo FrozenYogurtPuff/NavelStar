@@ -39,6 +39,10 @@ cd $W/frontend && npm run verify > $S/g-verify.txt 2>&1; R=$?; echo "verify exit
 /usr/bin/grep -E 'Test Files|Tests |matches the backend|FAIL ' $S/g-verify.txt | head -8
 # 11-18 CONTROL：e2e 同时跑 6 个（同 worker-gate.sh 那一条，试跑记录 worker-out/control/e2e-workers-trial/summary.txt）
 export NAVELSTAR_E2E_WORKERS=${NAVELSTAR_E2E_WORKERS:-6}; echo "e2e workers=$NAVELSTAR_E2E_WORKERS"
+# 12-23 CONTROL（GATEFAST 合入 f8e2a7e）：e2e 跑的是开跑前从当前源码打包好的页面。环境里带着 NAVELSTAR_E2E_DEV=1 会悄悄换回开发版，先去掉；
+# 跑完再认 g-e2e.txt 里那一行「[页面] 从当前源码打包好了」，没有就判 FAIL（GATEFAST 之前的树没有 e2e/lib/web.ts，不查）。
+unset NAVELSTAR_E2E_DEV
 cd $W/frontend && npm run e2e > $S/g-e2e.txt 2>&1; R=$?; echo "e2e exit=$R"; [ $R -ne 0 ] && FAIL=1
+[ -f $W/frontend/e2e/lib/web.ts ] && ! /usr/bin/grep -q '^\[页面\] 从当前源码打包好了' $S/g-e2e.txt && { echo "!! e2e 跑的不是打包好的页面"; FAIL=1; }
 /usr/bin/grep -E '[0-9]+ (passed|failed)|✘' $S/g-e2e.txt | tail -8
 [ $FAIL -eq 0 ] && echo "=== 门槛跑完 GATE=PASS ===" || echo "=== 门槛跑完 GATE=FAIL ==="

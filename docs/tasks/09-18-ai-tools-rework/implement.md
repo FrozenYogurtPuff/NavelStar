@@ -3752,3 +3752,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - **12-18 合入 `5718474`（main 0b53a92 + fe-dep-security 046c280；DEPSEC）**：GitHub Dependabot 8 条提醒。vite 7.3.6 → 7.3.8、semver 6.3.1 → 6.3.2（都只在开发时用），zod 4.4.3 → 4.6.7（进包）；@ag-ui/client、@ag-ui/core 下两份 zod 3.25.76 也在范围内，用 `overrides` 并到 4.6.7，没升 @ag-ui 本身（Dependabot #8 要把 @ag-ui/client 0.0.58 → 1.0.5、连带 react-ag-ui，牵动整个协作层）；fe 核过同一批 16 条事件 zod 3 / 4 解析逐条一致。npm audit 8 → 0。
   - fe 门槛 @046c280：ruff 0 / mypy 0 / pytest 6812 / verify 9959 / e2e 1056 过 1 红。红的 `float-long-text-scroll.spec.ts:233` 整页白，trace 里三个模块 `ERR_NETWORK_CHANGED`，tailscale 16:13:07 rebind 对得上；CONTROL 用 locked.sh 同 sha 单跑 ×3（7 类 × 3 = 21）全过（`worker-out/dep-security/rerun-float233-x3.txt`），照 5d1cbf2 先例合。5718474 与 046c280 只差文档和配置（没有测试读），不另跑合并门槛；纯前端，不停 8000。
   - 推送后 Dependabot 提醒 #29–#36 全部 fixed（16:20）；6 个 PR 都关了：#1 #2 #4 #5 main 已有同版或更新，#7 被 vite 7.3.8 取代，#8 不合（理由同上）。
+- **12-23 合入 `f8e2a7e`（main 32d0a76 + fe-gatefast 5 个提交，快进；单子 `order-fe-gatefast` + `-finish`，GATEFAST；作者 12-22「全部修改。」清单 11、25）**：
+  - 产品两处。查找条开着时再按 ⌘F，光标回查找框并全选（原来什么都不做，接着打的字写进正文）；正文里选着一段字再按，填进查找框（跨段的不填）。浮窗里自动长高的框，滚动条出来、框变窄以后按新宽再量（打包版上会藏 85px 字）。
+  - 整套浏览器测试改跑开跑前从当前源码打包好的页面，不再每个世界起一个开发服务器；起后端的等待 30 → 90 秒；并行 4 → 6。机器空着时整套 22 分（原来门槛中位数 45.7 分）。`NAVELSTAR_E2E_DEV=1` 换回开发版。
+  - fe 门槛 gate-1 @f8e2a7e 单轮 PASS：ruff 0 / mypy 0·361 / pytest 6812 / vitest 9963 / e2e 1059 过（33.5 分，另一个项目同时在跑浏览器测试）。刀 2/2。连跑三遍 r1、r2 全过，r3 一红：`adopt-b4.spec.ts:379`（负载 32、swap 20 G）；verify 另有一次红 `saveStatus.test.tsx`「says 保存中…」。两条都拿 300 毫秒防抖当墙钟前提：拉长那一步，分支和 main 32d0a76 各 3/3 同样红；自然重复跑，分支 20/20、main 19/20。不是这一单带进来的，改测试写法并进 FINDWRITE。第四遍整套排在 be 门槛后面补。
+  - 纯前端，没停 8000。CONTROL 接着改 `tools/control/`：门槛去掉 `NAVELSTAR_E2E_DEV`、认「[页面] 从当前源码打包好了」那一行，没有就 FAIL；preamble 两份各加一条。
