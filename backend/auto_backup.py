@@ -8,7 +8,7 @@
   一个子文件夹是这里建的。
 - **什么时候**（BACKUP2，作者 12-22「全部修改。」）：~~写入那一刻看一眼、离上一份满一小时才备~~——写 55 分钟收工，备份停在第一句；采纳提议、
   `/mcp` 的写入不经过那一处，一笔都不触发。现在**看内容有没有变，不看是哪条路写的**：`Watcher` 每 `TICK_SECONDS` 看一眼开着的那本书
-  （和经 `?package=` 写过的书）的指纹（`fingerprint`：书和协作对话的全部内容，调试记录那几张除外），和最新那份备份记下的
+  （和经 `?package=` 写过的书）的指纹（`fingerprint`：书和协作对话的全部内容，调试记录那几张和书的身份那一张除外），和最新那份备份记下的
   指纹（zip 的注释，`_note`）比。对不上就是「有没备到的」，这时：
   - 一直在写：离上一份满 `INTERVAL_SECONDS`（一小时）再备一份；
   - 停笔：最后一次改动过去 `IDLE_SECONDS`（10 分钟）没再动，补一份，不等满一小时；
@@ -23,7 +23,13 @@
 - **备成什么**：一本书一个 zip，就是「导出作品包」（`package_transfer.export_package`，`BACKUP_CHOICE`），能被「导入作品包」原样导回去：
   书（work.sqlite3）、协作对话（collab.sqlite3，连同删掉还能拿回的那些）、整理器的索引。**不带历史版本**（备份自己就是一串按日期的版本）、
   **不带模型设置和密钥**（这个文件夹多半在网盘里）。调试页那几张记录表导出一律清空（`DEBUG_RECORD_TABLES`），备份也一样。
-  zip 的注释（`_note`）里记备的时候的指纹——「上次备到哪儿」就记在备份自己身上，**不写进书**。
+  zip 的注释（`_note`）里记三样：这是哪一本书（`book_id`）、那时候它在哪个路径、备的时候的指纹——「上次备到哪儿」就记在备份自己身上，**不写进书**。
+- **哪一本书**（BACKUP2 第 4 条）：~~按包名放~~——误删一本、再建一本同名的，当天那份旧备份被新书盖掉。现在认书的身份（`book_id`，协作库里
+  `book_identity` 那一行，第一次备份时发；跟着协作库进作品包、进数据迁移）。子文件夹怎么挑见 `_folder_for`：同一本书（身份对得上）一直用它
+  原来那个子文件夹，改书名、改包名、挪作品文件夹都一样；同名但不是同一本的另起一个 `<包名>（<年-月-日> 起）`，旧书那几份不覆盖、不被新书的保留
+  规则删。升级前备的那几份（注释里没有身份）：包名对得上、而且那份备份里的书和现在这本有同一章 / 同一卷（id 是建的时候发的，同名新书对不上），
+  才认成这一本。复制出来的两本（同一个身份）：先备份的那本占着原来的子文件夹；另一本备份时发现「这个身份的子文件夹归另一个路径、那里的书还是
+  这个身份」，就给自己换一个新身份，另起子文件夹。
 - **文件名**：`<子文件夹名>/<子文件夹名>-<年月日>.zip`。「年月日」按这台机器的本地日历（`history.LOCAL_ZONE`，同「当天第一次改动前」）。
   同一天的反复覆盖；先写 `<文件名>.tmp` 再换名（`settings._replace_retrying`：Windows 上杀毒、网盘占着那一下会失败），网盘不会同步到半个文件。
 - **保留**（`prune`）：最近 7 天每天一份；更早的按本地日历的周（周一到周日）每周留最新那一份，留最近 8 周；更老的删。**只删认得的文件名**
@@ -43,6 +49,7 @@ import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 import zipfile
@@ -55,7 +62,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .package_transfer import DEBUG_RECORD_TABLES, ExportChoice, export_package
-from .storage import DB_FILENAME, PACKAGE_SUFFIX, PackageError
+from .storage import DB_FILENAME, PACKAGE_SUFFIX, PackageError, new_ulid
 
 _LOG = logging.getLogger(__name__)
 
@@ -77,11 +84,12 @@ DAILY_DAYS = 7
 WEEKLY_WEEKS = 8
 BACKUP_CHOICE = ExportChoice(collab=True, deleted_collab=True, history=False, index=True, model_settings=False)
 COLLAB_FILENAME = "collab.sqlite3"
+IDENTITY_TABLE = "book_identity"
 NOTE_FORMAT = "navelstar-backup"
 clock = time.time
 
-# 指纹里不算的表：调试页那几张（备份里本来就清空，`DEBUG_RECORD_TABLES`）。
-_UNHASHED = {COLLAB_FILENAME: frozenset(DEBUG_RECORD_TABLES)}
+# 指纹里不算的表：调试页那几张（备份里本来就清空，`DEBUG_RECORD_TABLES`）、书的身份那一张（发身份不算改了书）。
+_UNHASHED = {COLLAB_FILENAME: frozenset({*DEBUG_RECORD_TABLES, IDENTITY_TABLE})}
 
 _LOCK = threading.Lock()
 _PENDING: dict[str, threading.Thread] = {}
@@ -91,6 +99,7 @@ _RETRY_AT: dict[str, float] = {}
 """备不成的书，最早什么时候再试（`clock` 的秒）。"""
 _DIGESTS: dict[str, tuple[tuple[Any, ...], str]] = {}
 _NOTES: dict[str, tuple[tuple[int, int], dict[str, Any] | None]] = {}
+_LEGACY: dict[tuple[str, int, int, str], bool] = {}
 
 
 class BackupRefused(Exception):
@@ -117,7 +126,7 @@ def _key(package: str | Path) -> str:
 
 
 def stem_of(package: str | Path) -> str:
-    """备份用的名字：作品文件夹里那本书的文件夹名去掉 `.navelstar`。"""
+    """包名：作品文件夹里那本书的文件夹名去掉 `.navelstar`。新书的子文件夹从它起名。"""
     return Path(package).expanduser().resolve().name.removesuffix(PACKAGE_SUFFIX)
 
 
@@ -215,6 +224,36 @@ def fingerprint(package: str | Path) -> str:
     return hashlib.blake2b("|".join(parts).encode("utf-8"), digest_size=20).hexdigest()
 
 
+# —— 书的身份 ——
+
+
+def read_book_id(package: str | Path) -> str | None:
+    """这本书的身份（协作库 `book_identity` 那一行）；还没发过、协作库不在是 ``None``。只读。"""
+    collab = Path(package).expanduser().resolve() / COLLAB_FILENAME
+    if not collab.is_file():
+        return None
+    try:
+        with closing(_open_for_reading(collab)) as conn:
+            row = conn.execute(f"SELECT book_id FROM {IDENTITY_TABLE} WHERE id=1").fetchone()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row is not None and row[0] else None
+
+
+def _store_book_id(package: str | Path, *, fresh: bool) -> str:
+    """发身份（`fresh`：不管有没有都换一个新的——复制出来的那一本）。写在协作库，不进书（work.sqlite3），不算一笔改动。"""
+    from .collab import _connect
+    from .storage import closed_after
+
+    with closed_after(_connect(package)) as conn:
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {IDENTITY_TABLE} (id INTEGER PRIMARY KEY CHECK (id = 1), book_id TEXT NOT NULL)")
+        if fresh:
+            conn.execute(f"INSERT OR REPLACE INTO {IDENTITY_TABLE}(id, book_id) VALUES (1, ?)", (new_ulid(),))
+        else:
+            conn.execute(f"INSERT OR IGNORE INTO {IDENTITY_TABLE}(id, book_id) VALUES (1, ?)", (new_ulid(),))
+        return str(conn.execute(f"SELECT book_id FROM {IDENTITY_TABLE} WHERE id=1").fetchone()[0])
+
+
 # —— 备份文件夹里有什么 ——
 
 
@@ -242,7 +281,7 @@ def _dated(folder: Path, stem: str | None = None) -> list[tuple[date, Path]]:
 
 
 def _note(path: Path) -> dict[str, Any] | None:
-    """一份备份的注释（`_write_backup` 写的指纹）；升级前备的、读不出来的是 ``None``。按大小和修改时间记着。"""
+    """一份备份的注释（`_write_backup` 写的那三样）；升级前备的、读不出来的是 ``None``。按大小和修改时间记着。"""
     try:
         stat = path.stat()
     except OSError:
@@ -255,7 +294,7 @@ def _note(path: Path) -> dict[str, Any] | None:
     try:
         with zipfile.ZipFile(path) as archive:
             raw = json.loads(archive.comment.decode("utf-8")) if archive.comment else None
-        if isinstance(raw, dict) and raw.get("format") == NOTE_FORMAT:
+        if isinstance(raw, dict) and raw.get("format") == NOTE_FORMAT and isinstance(raw.get("book"), str):
             note = raw
     except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError):
         note = None
@@ -292,10 +331,107 @@ def _latest(folder: Path, now: float) -> _Latest | None:
     )
 
 
+def _folder_owner(folder: Path) -> dict[str, Any] | None:
+    """这个子文件夹归哪本书：最新一份带注释的备份上记的（身份、路径）。一份都没有注释是 ``None``。"""
+    for _, path in _dated(folder):
+        note = _note(path)
+        if note is not None:
+            return note
+    return None
+
+
+def _chapter_ids(conn: sqlite3.Connection) -> set[str]:
+    ids: set[str] = set()
+    tables = {str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table in ("chapter", "volume"):
+        if table in tables:
+            ids.update(str(row[0]) for row in conn.execute(f"SELECT id FROM {table}"))
+    return ids
+
+
+def _legacy_is_this_book(folder: Path, package: str | Path) -> bool:
+    """升级前备的那几份（注释里没有身份）是不是这一本：最新那份里的书和现在这本有没有同一章 / 同一卷（id 是建的时候发的）。
+    那份里一章一卷都没有的也认（没什么可盖的）。读不出来的不认（另起子文件夹，什么都不盖）。"""
+    dated = _dated(folder)
+    if not dated:
+        return True
+    newest = dated[0][1]
+    try:
+        stat = newest.stat()
+    except OSError:
+        return False
+    marker = (str(newest), stat.st_size, stat.st_mtime_ns, _key(package))
+    if marker in _LEGACY:
+        return _LEGACY[marker]
+    verdict = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="navelstar-backup-check-") as scratch:
+            copy = Path(scratch) / DB_FILENAME
+            with zipfile.ZipFile(newest) as archive:
+                copy.write_bytes(archive.read(DB_FILENAME))
+            with closing(sqlite3.connect(copy)) as conn:
+                theirs = _chapter_ids(conn)
+        with closing(_open_for_reading(Path(package).expanduser().resolve() / DB_FILENAME)) as conn:
+            mine = _chapter_ids(conn)
+        verdict = not theirs or bool(theirs & mine)
+    except (OSError, KeyError, zipfile.BadZipFile, sqlite3.Error):
+        verdict = False
+    _LEGACY[marker] = verdict
+    return verdict
+
+
+def _same_book_still_there(path: str, book_id: str, me: str) -> bool:
+    """注释里记的那个路径上，现在还是不是这个身份的书（而且不是我自己）。"""
+    if path == me:
+        return False
+    other = Path(path)
+    if not (other / DB_FILENAME).is_file():
+        return False
+    return read_book_id(other) == book_id
+
+
+def _new_folder_name(root: Path, stem: str, today: date) -> Path:
+    base = f"{stem}（{today:%Y-%m-%d} 起）"
+    candidate = root / base
+    number = 2
+    while candidate.exists():
+        candidate = root / f"{base} {number}"
+        number += 1
+    return candidate
+
+
 def _folder_for(root: Path, package: str | Path, *, claim: bool, today: date | None = None) -> Path | None:
-    """这本书的备份放在哪个子文件夹：`<包名>`。"""
-    del claim, today
-    return root / stem_of(package)
+    """这本书的备份放在哪个子文件夹（见模块说明「哪一本书」）。
+
+    `claim=False`（书架上读状态）：只读，什么都不发、不建；认不出它的子文件夹（还没备份过）是 ``None``。
+    `claim=True`（要备了）：没有身份就发一个；复制出来的那一本换一个新身份；没有能用的子文件夹就挑一个新名字（不建，写的时候建）。
+    """
+    me = _key(package)
+    stem = stem_of(package)
+    book_id = _store_book_id(package, fresh=False) if claim else read_book_id(package)
+    folders = sorted((entry for entry in root.iterdir() if entry.is_dir()), key=lambda entry: entry.name) if root.is_dir() else []
+    if book_id is not None:
+        for folder in folders:
+            owner = _folder_owner(folder)
+            if owner is None or owner.get("book") != book_id:
+                continue
+            if owner.get("package") == me or not _same_book_still_there(str(owner.get("package")), book_id, me):
+                return folder  # 同一本：一直在这儿备的，或者改了包名、挪了作品文件夹（原来那个路径上已经不是它了）
+            # 复制出来的：原来那本还在原来那个路径上、还是这个身份。
+            if not claim:
+                return None
+            book_id = _store_book_id(package, fresh=True)
+            break
+    plain = root / stem
+    if not plain.exists():
+        return plain if claim else None
+    if plain.is_dir():
+        owner = _folder_owner(plain)
+        if owner is None and _legacy_is_this_book(plain, package):
+            return plain
+    if not claim:
+        return None
+    return _new_folder_name(root, stem, today or _local_day(clock()))
 
 
 def last_backup_at(root: Path, package: str | Path) -> float | None:
@@ -392,6 +528,7 @@ def _write_backup(package: str | Path, root: Path) -> Path:
     day = _local_day(now)
     folder = _folder_for(root, key, claim=True, today=day)
     assert folder is not None
+    book_id = read_book_id(key)
     stem = folder.name
     folder.mkdir(exist_ok=True)
     final = folder / f"{stem}-{day:%Y%m%d}.zip"
@@ -399,7 +536,7 @@ def _write_backup(package: str | Path, root: Path) -> Path:
     artifact = export_package(key, BACKUP_CHOICE)
     try:
         shutil.copyfile(artifact, partial)
-        note = {"format": NOTE_FORMAT, "version": 1, "fingerprint": noted}
+        note = {"format": NOTE_FORMAT, "version": 1, "book": book_id, "package": key, "fingerprint": noted}
         with zipfile.ZipFile(partial, "a") as archive:
             archive.comment = json.dumps(note, ensure_ascii=False).encode("utf-8")
         with open(partial, "r+b") as handle:
@@ -693,4 +830,5 @@ def forget(packages: Iterable[str | Path] = ()) -> None:
     with _LOCK:
         _RETRY_AT.clear()
         _NOTES.clear()
+        _LEGACY.clear()
         _DIGESTS.clear()
