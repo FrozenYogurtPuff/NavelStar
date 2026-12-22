@@ -76,7 +76,7 @@ test("同一组：正文停在第 1 章，换到时序图点第 3 章最后一�
   await seed(world);
   await page.goto("/");
   await railItem(page, "正文").click();
-  await expect(editor(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await goTo(page, "时序图");
   await clickLastBeatOfChapter3(page.locator("body"));
   await expect(page.getByRole("heading", { name: "青绫纸" })).toBeVisible();
@@ -87,7 +87,7 @@ test("左右两组：正文在左（第 1 章），时序图在右点第 3 章�
   await seed(world);
   await page.goto("/");
   await railItem(page, "正文").click();
-  await expect(editor(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.locator('[data-tab-new="right"]').click();
   await page.locator('[data-tab-new-menu="right"]').getByRole("menuitem", { name: "时序图", exact: true }).click();
   const right = page.locator('[data-tab-group="right"]');
