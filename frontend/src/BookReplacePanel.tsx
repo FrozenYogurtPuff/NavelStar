@@ -39,8 +39,10 @@ import {
   type ReplacePick,
   type ReplacePreview,
   type ReplaceRow,
+  lastReplaceLine,
 } from "./bookReplace";
 import { blockedBefore, settleBeforeLeaving } from "./packages/library";
+import { lastReplaceOf, rememberReplace, type LastReplace } from "./bookReplaceMemory";
 import { useLiveLock, useSession } from "./session";
 
 /**
@@ -63,8 +65,17 @@ export function BookReplace({ query }: { query: string }) {
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<"preview" | "replace" | "undo" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  /** 上一次替换：撤回要的那个 id。撤回过、换了词就收掉。 */
-  const [undoId, setUndoId] = useState<string | null>(null);
+  /**
+   * 上一次替换：撤回要的那个 id，和换的是哪个词（FINDWRITE 第 5 节）。撤回过就收掉。按书记在这一页里（`bookReplaceMemory.ts`）：~~记在面板自己身上~~，
+   * 关掉搜索那一层面板整个卸掉，「撤回替换」跟着没了。
+   */
+  const book = session.bookWork.packageName;
+  const [last, setLastState] = useState<LastReplace | null>(() => lastReplaceOf(book));
+  const setLast = (next: LastReplace | null) => {
+    rememberReplace(book, next);
+    setLastState(next);
+  };
+  const undoId = last?.replaceId ?? null;
 
   const ask = (): ReplaceAsk => ({ find: query, replace: replaceWith, caseSensitive: matchCase, parts: pickedCategories(pick) });
   /** 写不动的原因（画着 AI 影子 / 一轮还在回答 / 全自动在跑）；能写是 `null`。 */
@@ -123,7 +134,7 @@ export function BookReplace({ query }: { query: string }) {
     await session.reloadWork();
     setBusy(null);
     setPreview(null);
-    setUndoId(outcome.done.replaceId);
+    setLast({ replaceId: outcome.done.replaceId, find: query, replace: replaceWith });
     setNotice(replacedMessage(outcome.done.counts));
   };
 
@@ -149,7 +160,7 @@ export function BookReplace({ query }: { query: string }) {
     }
     await session.reloadWork();
     setBusy(null);
-    setUndoId(null);
+    setLast(null);
     setNotice(undoneMessage(answered.value.alreadyModified.map((ref) => refName(session.planWork, ref))));
   };
 
@@ -233,6 +244,12 @@ export function BookReplace({ query }: { query: string }) {
         {notice !== null && (
           <p role="status" data-replace-notice="" className="text-[12px] leading-5 text-(color:--c-8b5716)">
             {notice}
+          </p>
+        )}
+        {/* 关掉再开时（这一回还没说过话）说一句「撤回替换」撤的是哪一次（FINDWRITE 第 5 节）。 */}
+        {notice === null && last !== null && (
+          <p data-replace-last="" className="text-[12px] leading-5 text-(color:--c-8d8277)">
+            {lastReplaceLine(last.find, last.replace)}
           </p>
         )}
       </div>

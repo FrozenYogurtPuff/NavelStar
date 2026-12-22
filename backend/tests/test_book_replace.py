@@ -249,7 +249,14 @@ def test_the_before_version_is_in_history(client: TestClient, seeded: Path) -> N
     """判据：有「替换前」那一份，历史里看得见（source 同整本还原前那一种）。"""
     done = _ok(_replace(client, _query()))
     version = next(one for one in list_versions(seeded) if one["id"] == done["beforeVersionId"])
-    assert (version["source"], version["label"]) == ("before-restore", "全书替换前")
+    # 名字写明是全书替换、带上旧词新词（FINDWRITE 第 5 节；~~「全书替换前」~~，历史里看不出是哪一次）。
+    body = _query()
+    assert (version["source"], version["label"]) == ("before-restore", f"全书替换前：「{body['find']}」→「{body['replace']}」")
+
+
+def test_the_before_version_name_clips_long_words_to_one_line() -> None:
+    assert book_replace.history_label("北衙", "") == "全书替换前：「北衙」→「」"
+    assert book_replace.history_label("一二三四五六七八九十甲乙丙", "换\n行  了") == "全书替换前：「一二三四五六七八九十甲乙…」→「换 行 了」"
 
 
 def test_names_that_would_break_the_rules_are_listed_and_not_replaced(client: TestClient) -> None:

@@ -957,7 +957,8 @@ export type Session = {
   /** 回复里的「第N章第a—b段」点一下：切到创作页、那一章，滚到第 a 段，第 a 到 b 段闪一下。只读。 */
   jumpToParagraphs: (chapterId: string, from: number, to: number) => void;
   setBeatId: (id: string | null) => void;
-  openWritingAt: (point: NarrativePoint) => void;
+  /** `find`：落到这一章里的哪几个字（全书搜索点正文命中，FINDWRITE 第 2 节；见 `WritingTarget.find`）。 */
+  openWritingAt: (point: NarrativePoint & { find?: string }) => void;
   clearWritingTarget: () => void;
   /**
    * 创作页那棵卷与章树右侧的箭头：把作者带到故事计划的「卷与章」那一格，滚到这一行，

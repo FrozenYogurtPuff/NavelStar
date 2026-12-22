@@ -268,8 +268,9 @@ describe("大纲 · 撤回（发反向的真写入）", () => {
     openOutline();
     const bar = within(screen.getByRole("toolbar", { name: "大纲编辑" }));
     for (const [name, icon, title] of [
-      ["撤回", "undo", "撤回（⌘Z）"],
-      ["重做", "redo", "重做（⇧⌘Z）"],
+      // jsdom 不是苹果：印 Ctrl（FINDWRITE 第 6 节，键照这台电脑印）。
+      ["撤回", "undo", "撤回（Ctrl+Z）"],
+      ["重做", "redo", "重做（Ctrl+Shift+Z）"],
     ] as const) {
       const button = bar.getByRole("button", { name });
       expect(button.querySelector(`svg[data-icon="${icon}"]`), `${name}那一颗不是画的`).not.toBeNull();

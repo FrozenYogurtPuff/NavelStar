@@ -1,5 +1,9 @@
 // 只从没有 import 的那一份拿（见 `tabModel.ts` 头上）：从 `TabsProvider` 拿会先把整个程序载一遍，测试文件里的 `vi.mock` 接不上。
 import { TABS_STORAGE_PREFIX } from "./tabs/tabModel";
+// 同上：`writeSpots.ts` 只 import 类型。
+import { WRITE_SPOTS_PREFIX } from "./tabs/writeSpots";
+// 同上：`bookReplaceMemory.ts` 不 import 任何东西。
+import { resetLastReplacesForTests } from "./bookReplaceMemory";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -362,6 +366,10 @@ beforeEach(() => {
   resetThreadTitles();
   // 标签页那一份（`tabs/TabsProvider.tsx`，作者 11-15 批的标签页：每本书各记一份）同一个道理：不抹的话上一条开过的标签、停在哪一页，下一条一开书就照着摆回来。
   for (const key of Object.keys(window.localStorage)) if (key.startsWith(TABS_STORAGE_PREFIX)) window.localStorage.removeItem(key);
+  // 正文标签停在哪（`tabs/writeSpots.ts`，FINDWRITE 第 3 节）同一个道理：不抹的话下一条一开书就滚到上一条停的地方。
+  for (const key of Object.keys(window.localStorage)) if (key.startsWith(WRITE_SPOTS_PREFIX)) window.localStorage.removeItem(key);
+  // 最近一次全书替换（`bookReplaceMemory.ts`，FINDWRITE 第 5 节）：模块级。不清的话上一条换过，下一条一开替换就有「撤回替换」。
+  resetLastReplacesForTests();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>

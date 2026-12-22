@@ -9,6 +9,7 @@ import {
   SEARCH_IDLE_HINT,
   SEARCH_STRANDED_NOTICE,
   SEARCH_TRUNCATED_NOTICE,
+  searchMoreNotice,
   hitActionLabel,
   hitFieldLabel,
   hitKey,
@@ -17,6 +18,7 @@ import {
   searchFailureMessage,
 } from "./search";
 import { SessionProvider } from "./session";
+import { searchResultsOf } from "./test-fixtures/searchResults";
 
 /**
  * 全书搜索从创作页左栏那颗按钮点到底的验收。
@@ -26,7 +28,7 @@ import { SessionProvider } from "./session";
  *  1. **顺序**。`hits` 已经由后端排好（域序 + 字段序 + 故事时间序），前端再排一次
  *     就有了第二个顺序，而作者会把它当成相关度。这一格里那条 `toEqual([…])` 就是
  *     「没重排」本身；
- *  2. **`truncated`**。后端只回前 `limit` 条，剩下的连数都没数。这句话不出现，作者
+ *  2. **没列全的那一类要说还有几条**（FINDWRITE 第 1 节：每一类各有名额，`groups` 的 `more`；~~整次一句 `truncated`~~）。这句话不出现，作者
  *     会把眼前这一屏当成全部，据此断定某个词全书只出现过这些次；
  *  3. **空词不是「没找到」**。刚打开搜索框、一个字还没敲就被告知找不到，是句假话。
  *     后端对空 `q` 回的是空 `hits` 且不报错，前端不拦、也不改口；
@@ -57,6 +59,7 @@ const HITS: SearchHit[] = [
     timePointId: null,
     count: 1,
     excerpt: CHAPTER_EXCERPT,
+    match: "青绫",
   },
   {
     kind: "concept",
@@ -69,6 +72,7 @@ const HITS: SearchHit[] = [
     timePointId: "t3",
     count: 5,
     excerpt: CONCEPT_EXCERPT,
+    match: "青绫",
   },
   {
     kind: "material",
@@ -79,6 +83,7 @@ const HITS: SearchHit[] = [
     timePointId: null,
     count: 2,
     excerpt: MATERIAL_EXCERPT,
+    match: "青绫",
   },
 ];
 
@@ -114,11 +119,8 @@ const WITH_NOTES: typeof work = {
   ],
 };
 
-const found = (query: string, hits: SearchHit[], truncated = false): SearchResults => ({
-  query,
-  truncated,
-  hits,
-});
+const found = (query: string, hits: SearchHit[], more: Partial<Record<SearchHit["kind"], number>> = {}): SearchResults =>
+  searchResultsOf(query, hits, more);
 
 // ~~按意思找那一段的夹具（`SEMANTIC_HITS` / `SAME_ID_HITS` / 后端那几句原话 / `semanticFound`）~~：第 2f 步删了（作者 10-26 定删掉嵌入模型）。
 
@@ -210,23 +212,44 @@ describe("全书搜索 · 从左栏点开搜到底", () => {
     expect(document.body.textContent).not.toContain("按意思");
   });
 
-  it("truncated 为真就说出来——不许静默截断", async () => {
-    stubSearch((q) => json(200, found(q, HITS, true)));
+  it("按类分组：每一类一个类名，类的先后照后端给的；没列全的那一类末尾说还有几条——不许静默截断（FINDWRITE 第 1 节）", async () => {
+    // 后端把设定排在章前面（名字对得上的那几类在前）：前端照抄，不按自己那张类表重排。
+    const reordered = [HITS[1], HITS[0], HITS[2]];
+    stubSearch((q) => json(200, found(q, reordered, { chapter: 33 })));
 
     openSearch();
     typeQuery("青绫");
 
-    expect(await screen.findByText(SEARCH_TRUNCATED_NOTICE)).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    const groups = [...list.querySelectorAll<HTMLElement>("[data-search-group]")];
+    expect(groups.map((group) => group.querySelector("h3")?.textContent)).toEqual(["设定", "章", "参考资料"]);
+    expect(groups.map((group) => hitLabels(group))).toEqual([[HIT_LABELS[1]], [HIT_LABELS[0]], [HIT_LABELS[2]]]);
+    // 「还有 33 条未列出」在章那一类末尾，别的类没有。
+    expect(groups.map((group) => group.querySelector("[data-search-more]")?.textContent ?? null)).toEqual([null, searchMoreNotice(33), null]);
+    expect(searchMoreNotice(33)).toBe("还有 33 条未列出");
+    expect(groups[1].lastElementChild?.textContent).toBe(searchMoreNotice(33));
   });
 
-  it("没截断的时候不说那句话，否则作者每搜一次都以为漏了", async () => {
-    stubSearch((q) => json(200, found(q, HITS, false)));
+  it("每一类都列全的时候不说那句话，否则作者每搜一次都以为漏了", async () => {
+    stubSearch((q) => json(200, found(q, HITS)));
 
     openSearch();
     typeQuery("青绫");
 
-    await screen.findByRole("list", { name: "搜索结果" });
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    expect(list.querySelectorAll("[data-search-more]")).toHaveLength(0);
+    expect(screen.queryByText(/未列出/)).not.toBeInTheDocument();
     expect(screen.queryByText(SEARCH_TRUNCATED_NOTICE)).not.toBeInTheDocument();
+  });
+
+  it("groups 和 hits 对不上的回包当读不懂的回包，不画到别一类的标题底下", async () => {
+    stubSearch((q) => json(200, { ...found(q, HITS), groups: [{ kind: "chapter", count: 2, more: 0 }, { kind: "material", count: 1, more: 0 }] }));
+
+    openSearch();
+    typeQuery("青绫");
+
+    expect(await screen.findByText(/搜索失败/)).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "搜索结果" })).not.toBeInTheDocument();
   });
 
   it("空词照样发给后端，屏幕上是初始态，不是「没找到」", async () => {
@@ -493,8 +516,14 @@ describe("全书搜索 · 点一条去哪里", () => {
       true,
     );
 
-    // `chapterId` 是 `hit.id`。拿 `hit.title` 去当 id，屏幕上什么都不会变。
+    // `chapterId` 是 `hit.id`。拿 `hit.title` 去当 id，屏幕上什么都不会变。章名命中落到章首（不带 `find`）。
     expect(session.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
+  });
+
+  it("正文命中：落到那一章里中的那几个字（`find` 是后端给的 `match`，名字两边去空白时是「吉冈 枫」这种原字；FINDWRITE 第 2 节）", () => {
+    const session = roads();
+    expect(jumpToHit(session, hitOf({ kind: "chapter", id: "c3", field: "text", match: "青 绫纸" }))).toBe(true);
+    expect(session.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null, find: "青 绫纸" });
   });
 
   it("章纲：落到大纲页那一章的章纲，不进正文；章名、正文照旧进正文", () => {
@@ -506,7 +535,7 @@ describe("全书搜索 · 点一条去哪里", () => {
     for (const field of ["text", "title"]) {
       const other = roads();
       expect(jumpToHit(other, hitOf({ kind: "chapter", id: "c3", field }))).toBe(true);
-      expect(other.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
+      expect(other.openWritingAt).toHaveBeenCalledWith(expect.objectContaining({ chapterId: "c3", beatId: null }));
       expect(other.openOutlineAt).not.toHaveBeenCalled();
     }
   });
@@ -782,6 +811,7 @@ function hitOf(patch: Partial<SearchHit> & Pick<SearchHit, "kind" | "id">): Sear
     timePointId: null,
     count: 1,
     excerpt: "…",
+    match: "某",
     ...patch,
   };
 }
@@ -974,5 +1004,81 @@ describe("全书搜索 · 停一下再发、输入法、旧结果（EXP-BATCH45 
     expect(screen.getByRole("list", { name: "搜索结果" })).toHaveAttribute("data-search-stale");
     fireEvent.click(within(screen.getByRole("list", { name: "搜索结果" })).getByRole("button", { name: HIT_LABELS[0] }));
     expect(box()).toBeInTheDocument();
+  });
+});
+
+/**
+ * 搜索框能用键盘（单子 FINDWRITE 第 4 节）：⌘K 打开再按 Esc，光标回到打开之前那一处（正文里就是原来那个字后面）；上下键选结果、回车打开，
+ * 选中的那条看得见（`data-search-active`）；输入法组字时上下键、回车是输入法的。
+ */
+describe("全书搜索 · 键盘", () => {
+  function renderWrite() {
+    render(
+      <SessionProvider work={work} initialSurface="write">
+        <Shell />
+      </SessionProvider>,
+    );
+  }
+  const searchBox = () => screen.getByRole("textbox", { name: SEARCH_BOX_LABEL });
+  const editor = () => screen.getByRole("textbox", { name: "章节正文" });
+  const active = () => document.querySelector("[data-search-active]")?.getAttribute("aria-label") ?? null;
+
+  it("⌘K 打开、Esc 关掉：焦点回正文，光标回到原来那个字后面", () => {
+    stubSearch();
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    renderWrite();
+    const box = editor();
+    act(() => box.focus());
+    const node = box.querySelector("p")?.firstChild ?? box.firstChild;
+    expect(node).not.toBeNull();
+    const caret = document.createRange();
+    caret.setStart(node!, 3);
+    caret.collapse(true);
+    act(() => {
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(caret);
+    });
+    fireEvent.keyDown(box, { key: "k", metaKey: true });
+    expect(searchBox()).toHaveFocus();
+    fireEvent.keyDown(searchBox(), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL })).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    const now = window.getSelection()!.getRangeAt(0);
+    expect([now.startContainer, now.startOffset, now.collapsed]).toEqual([node, 3, true]);
+  });
+
+  it("上下键选、回车打开选着的那一条；选着的那条标出来；到头不绕回去", async () => {
+    stubSearch();
+    renderWrite();
+    fireEvent.click(screen.getByRole("button", { name: /搜索全书/ }));
+    typeQuery("青绫");
+    await screen.findByRole("list", { name: "搜索结果" });
+    expect(active()).toBe(HIT_LABELS[0]);
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    expect(active()).toBe(HIT_LABELS[1]);
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    expect(active()).toBe(HIT_LABELS[2]);
+    fireEvent.keyDown(searchBox(), { key: "ArrowUp" });
+    expect(active()).toBe(HIT_LABELS[1]);
+    // 第二条是设定「沈砚」：回车打开它（去世界观页那张卡），搜索收起；不是「点不过去」。
+    fireEvent.keyDown(searchBox(), { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL })).not.toBeInTheDocument();
+    expect(screen.queryByText(SEARCH_STRANDED_NOTICE)).not.toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "设定标题" })).toHaveValue("沈砚");
+  });
+
+  it("输入法组字时上下键、回车不接：选着的不动，搜索不收", async () => {
+    stubSearch();
+    renderWrite();
+    fireEvent.click(screen.getByRole("button", { name: /搜索全书/ }));
+    typeQuery("青绫");
+    await screen.findByRole("list", { name: "搜索结果" });
+    fireEvent.compositionStart(searchBox());
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown", isComposing: true });
+    fireEvent.keyDown(searchBox(), { key: "Enter", isComposing: true, keyCode: 229 });
+    fireEvent.compositionEnd(searchBox(), { data: "" });
+    expect(active()).toBe(HIT_LABELS[0]);
+    expect(searchBox()).toBeInTheDocument();
   });
 });

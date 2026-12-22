@@ -958,3 +958,16 @@ describe("KNOWN_SOURCES：这一版认得的种类和后端那张清单一样（
     for (const stranger of ["nightly", "", "toString", "constructor", "__proto__", "Manual"]) expect(isKnownSource(stranger)).toBe(false);
   });
 });
+
+describe("全书替换留下的那一份叫什么（FINDWRITE 第 5 节）", () => {
+  it("后端名字带「全书替换前：」的印那句名字（带旧词新词）、签写「替换前」；旧记录「全书替换前」四个字照旧叫「还原前」", () => {
+    const replaced = version({ id: "r", source: "before-restore", label: "全书替换前：「北衙」→「南衙」" });
+    expect(versionTitle(replaced)).toBe("全书替换前：「北衙」→「南衙」");
+    expect(sourceTag(replaced)).toBe("替换前");
+    const old = version({ id: "o", source: "before-restore", label: "全书替换前" });
+    expect(versionTitle(old)).toBe("还原前");
+    expect(sourceTag(old)).toBeNull();
+    // 整本还原、只拿回这一章存的那几份（标签是别的字）照旧。
+    expect(versionTitle(version({ id: "t", source: "before-restore", label: "只拿回这一章前" }))).toBe("还原前");
+  });
+});

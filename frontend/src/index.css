@@ -712,6 +712,21 @@ body {
   animation: title-blur-out 160ms ease-out forwards;
 }
 
+/* 全书搜索落到的那一格亮一下（FINDWRITE 第 2 节，`searchLanding.ts` 的 `data-search-flash`，1.6 秒）：一圈淡黄（选区那个颜色），慢慢褪掉。 */
+@keyframes search-flash {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px var(--c-f4dba4);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+[data-search-flash] {
+  animation: search-flash 1.6s ease-out;
+}
+
 @keyframes outline-drop-pulse {
   0%,
   100% {

@@ -342,3 +342,29 @@ test("预览之后书变了（别处又写了一处）：一格不换，重新�
   expect(now.c4).toBe(swap(more));
   expect(now.c5).toBe(swap(seeded.c5));
 });
+
+test("换完关掉搜索再打开：「撤回替换」还在、说撤的是哪一次，点了照样撤回；历史里那一份写明是全书替换、带旧词新词（FINDWRITE 第 5 节）", async ({ page, world }) => {
+  const seeded = await seed(world);
+  await openChapter(page, "南市");
+  await openReplace(page);
+  await preview(page);
+  await runButton(page).click();
+  await expect(notice(page)).toHaveText(/^已替换 \d+ 处。$/);
+
+  // 关掉搜索那一层（面板整个卸掉），再打开、切到替换。
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-search-input]")).toHaveCount(0);
+  await page.getByRole("button", { name: /搜索全书/ }).click();
+  await page.locator("[data-search-replace-toggle]").click();
+  await expect(page.locator("[data-replace-undo]")).toBeVisible();
+  await expect(page.locator("[data-replace-last]")).toHaveText(`上一次全书替换：「${NAME}」→「${NEW}」`);
+  await page.locator("[data-replace-undo]").click();
+  await expect(notice(page)).toHaveText("已撤回替换。");
+  await expect.poll(() => facts(world)).toEqual(seeded);
+  await expect(page.locator("[data-replace-undo]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // 历史：那一份叫「全书替换前：「旧」→「新」」，签「替换前」。
+  await railItem(page, "历史").click();
+  await expect(page.getByText(`全书替换前：「${NAME}」→「${NEW}」`, { exact: true }).first()).toBeVisible();
+});

@@ -182,6 +182,9 @@ class SearchHit(ResponseModel):
     ))
     count: int
     excerpt: str
+    match: str = Field(description=(
+        "第一处中的那几个字，照那一格里的原样（名字、别名两边不看空白，中的可能是「吉冈 枫」）。前端点过去时拿它在那一格里找、滚过去、亮一下。"
+    ))
     field_id: str | None = Field(default=None, description=(
         "`field` 是 `fieldValue` 时是哪一格字段（模板里的字段 id，改名不变）；别的命中不带这一格。"
     ))
@@ -190,10 +193,24 @@ class SearchHit(ResponseModel):
     ))
 
 
+class SearchGroup(ResponseModel):
+    """`hits` 里挨着的一类（单子 FINDWRITE 第 1 节）。"""
+
+    kind: Literal[
+        "chapter", "volume", "planNode", "concept", "relation", "material", "line", "timeNode", "writingRule", "note"
+    ]
+    count: int = Field(description="这一类在 `hits` 里列了几条（挨着排，次序同 `groups`）。")
+    more: int = Field(description="这一类还有几条没列（每一类最多列 `limit` 条）；0 是列全了。")
+
+
 class SearchResults(ResponseModel):
     query: str
-    truncated: bool
-    hits: list[SearchHit]
+    truncated: bool = Field(description="有没有哪一类没列全（`groups` 里有 `more` 大于 0 的）。")
+    hits: list[SearchHit] = Field(description=(
+        "一类挨着一类：有名字、别名对得上的那几类在前，再是别的，两段里各按 `backend/search.py` 的 `SEARCH_FIELDS` 次序；"
+        "一类里名字对得上的在前。每一类最多 `limit` 条。"
+    ))
+    groups: list[SearchGroup]
 
 
 class TimeNode(ResponseModel):

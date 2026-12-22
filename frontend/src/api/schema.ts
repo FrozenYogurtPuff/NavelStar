@@ -8867,6 +8867,27 @@ export interface components {
             created: boolean;
         };
         /**
+         * SearchGroup
+         * @description `hits` 里挨着的一类（单子 FINDWRITE 第 1 节）。
+         */
+        SearchGroup: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapter" | "volume" | "planNode" | "concept" | "relation" | "material" | "line" | "timeNode" | "writingRule" | "note";
+            /**
+             * Count
+             * @description 这一类在 `hits` 里列了几条（挨着排，次序同 `groups`）。
+             */
+            count: number;
+            /**
+             * More
+             * @description 这一类还有几条没列（每一类最多列 `limit` 条）；0 是列全了。
+             */
+            more: number;
+        };
+        /**
          * SearchHit
          * @description 一条命中：哪一张（`kind` + `id`）、哪一格（`field`，字段值那一条另有 `fieldId` / `fieldName`）、哪一刻（`timePointId`）。
          */
@@ -8904,6 +8925,11 @@ export interface components {
             /** Excerpt */
             excerpt: string;
             /**
+             * Match
+             * @description 第一处中的那几个字，照那一格里的原样（名字、别名两边不看空白，中的可能是「吉冈 枫」）。前端点过去时拿它在那一格里找、滚过去、亮一下。
+             */
+            match: string;
+            /**
              * Fieldid
              * @description `field` 是 `fieldValue` 时是哪一格字段（模板里的字段 id，改名不变）；别的命中不带这一格。
              */
@@ -8918,10 +8944,18 @@ export interface components {
         SearchResults: {
             /** Query */
             query: string;
-            /** Truncated */
+            /**
+             * Truncated
+             * @description 有没有哪一类没列全（`groups` 里有 `more` 大于 0 的）。
+             */
             truncated: boolean;
-            /** Hits */
+            /**
+             * Hits
+             * @description 一类挨着一类：有名字、别名对得上的那几类在前，再是别的，两段里各按 `backend/search.py` 的 `SEARCH_FIELDS` 次序；一类里名字对得上的在前。每一类最多 `limit` 条。
+             */
             hits: components["schemas"]["SearchHit"][];
+            /** Groups */
+            groups: components["schemas"]["SearchGroup"][];
         };
         /** SettingsSavedResponse */
         SettingsSavedResponse: {

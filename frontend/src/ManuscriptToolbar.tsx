@@ -1,3 +1,4 @@
+import { COPY_KEYS, FIND_KEYS, PASTE_KEYS, REDO_KEYS, UNDO_KEYS, keysLabel } from "./shortcuts";
 import { CHAPTER_HISTORY } from "./history/itemHistoryRequest";
 import { useState } from "react";
 import { setAppearance, useHeaderPinned, usePageOnRight } from "./appearance";
@@ -68,7 +69,8 @@ import { TypographyPanel } from "./TypographyPanel";
  */
 
 /** 合成的那一颗复制，正文里选着一段时叫什么。 */
-export const COPY_SELECTION_LABEL = "复制选中的字（⌘C）";
+// 键照这台电脑印（Mac ⌘C、别的 Ctrl+C，FINDWRITE 第 6 节；~~写死 ⌘C~~）。
+export const COPY_SELECTION_LABEL = `复制选中的字（${keysLabel(COPY_KEYS)}）`;
 
 /** 合成的那一颗复制，没选时叫什么。 */
 export const COPY_CHAPTER_LABEL = "复制本章全文";
@@ -77,8 +79,8 @@ export const COPY_CHAPTER_LABEL = "复制本章全文";
 export const PIN_HEADER_LABEL = "固定标题栏";
 
 /** 粘贴读不到剪贴板时说的话。 */
-export const CLIPBOARD_READ_DENIED =
-  "浏览器不让网页读剪贴板。把光标放在正文里，按 ⌘V（Windows 用 Ctrl+V）直接粘贴。";
+// ~~「按 ⌘V（Windows 用 Ctrl+V）」~~：照这台电脑印一种（FINDWRITE 第 6 节）。
+export const CLIPBOARD_READ_DENIED = `浏览器不让网页读剪贴板。把光标放在正文里，按 ${keysLabel(PASTE_KEYS)} 直接粘贴。`;
 
 /** 读到了，但里面没有字。 */
 export const CLIPBOARD_EMPTY = "剪贴板里现在没有文字。";
@@ -205,7 +207,7 @@ export function ManuscriptToolbar({
           onClick={onUndo}
           className={action}
           aria-label="撤销"
-          title="撤销（⌘Z）"
+          title={`撤销（${keysLabel(UNDO_KEYS)}）`}
         >
           <Glyph name="undo" />
         </button>
@@ -215,7 +217,7 @@ export function ManuscriptToolbar({
           onClick={onRedo}
           className={action}
           aria-label="重做"
-          title="重做（⇧⌘Z）"
+          title={`重做（${keysLabel(REDO_KEYS)}）`}
         >
           <Glyph name="redo" />
         </button>
@@ -229,7 +231,7 @@ export function ManuscriptToolbar({
           onClick={onToggleFind}
           className={`${action} ${finding ? "bg-white ring-(color:--c-dfd2bd)" : ""}`}
           aria-label="章内查找"
-          title="章内查找（⌘F）"
+          title={`章内查找（${keysLabel(FIND_KEYS)}）`}
         >
           <Glyph name="search" />
         </button>
@@ -255,7 +257,7 @@ export function ManuscriptToolbar({
           onClick={() => void paste()}
           className={action}
           aria-label="粘贴"
-          title="粘贴（⌘V）"
+          title={`粘贴（${keysLabel(PASTE_KEYS)}）`}
         >
           <PasteIcon />
         </button>

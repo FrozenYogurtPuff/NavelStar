@@ -84,7 +84,7 @@ describe("故事线大纲树 · 多选删除", () => {
     expect(sentTo(server, "/deletions")).toHaveLength(1);
     // 一个框、一次批量：没有逐个的 DELETE。
     expect(server.log.filter((sent) => sent.method === "DELETE")).toHaveLength(0);
-    expect(screen.getByRole("status")).toHaveTextContent("已删除 2 个计划节点。按 ⌘Z 撤回删除。");
+    expect(screen.getByRole("status")).toHaveTextContent("已删除 2 个计划节点。按 Ctrl+Z 撤回删除。");
     // 删完多选关掉；撤回不进底下那一行（大纲的删除一直是 ⌘Z 撤）。
     expect(screen.queryByRole("checkbox", { name: /^选中「/ })).toBeNull();
     expect(document.querySelector("[data-delete-undo]")).toBeNull();

@@ -591,6 +591,9 @@ export type ManuscriptScrollMemory = {
 
 /** 跳过去之后第 `from` 段的头一行离滚动区顶上多远（同 `liveAnchor`、`landing.ts` 的 `LANDING_TOP`）。 */
 const JUMP_TOP = 72;
+
+/** 打字时光标下面至少留多少空白（`scroll-padding-bottom`，FINDWRITE 第 6 节）。 */
+export const CARET_ROOM_BELOW = 120;
 /** 那几段底色闪多久（毫秒）：先停一小会儿再淡掉，同协作栏跳到一轮落地那一下（`JumpRail` 的 `flash`、`CollabRound` 的 `flashRing`）。 */
 export const PARAGRAPH_FLASH_MS = 1400;
 
@@ -843,7 +846,11 @@ type PlainTextManuscriptProps = {
    * 记忆摆，`data-page-scroll`）。Chrome 把选区放进可编辑的那一格时会顺手把焦点给它——所以只给刚操作的那一组当前那个标签递（`VariantAWrite` 认
    * `useTabFocused`），另一组那一页挂上时不抢焦点。
    */
-  restoreCaret?: { from: number; to: number; focus?: boolean } | null;
+  /**
+   * `chapterId`：等到这一章才摆（重开书那一下，FINDWRITE 第 3 节：会话开书先停在第一章、标签页那一层随后才摆到这个标签那一章，挂上那一刻还不是它）。
+   * 不给是挂上那一刻就摆（原来那样）。
+   */
+  restoreCaret?: { from: number; to: number; focus?: boolean; chapterId?: string } | null;
   beatBands?: readonly ManuscriptBeatBand[];
   /**
    * live 正画着的那一条提议在**这一章**正文上的候选范围（`liveBandsOf`，红绿口径同树上）。
@@ -2018,8 +2025,49 @@ export function PlainTextManuscript({
     }
     const scroll = scrollRef.current;
     if (scroll === null) return;
+    const editor = editorRef.current;
+    const wanted = writingTarget.find ?? "";
+    const rawText = editor === null ? "" : normalizeEditorText(editor);
+    const at = wanted === "" ? -1 : rawText.indexOf(wanted);
+    if (editor !== null && at >= 0) {
+      /*
+        全书搜索点过来（单子 FINDWRITE 第 2 节，作者 12-22 清单 14「点正文命中，只跳到那一章的开头」）：滚到这一章里第一处，那几个字亮一下
+        （同段落链接那一下的 `ParagraphFlash`），光标放在那几个字后面、焦点进正文（作者接着就能打字）。量不到位置（还没排版）先不记这一号，
+        下一次重画再试（同 `jump`）。滚到哪记在滚动区上（`data-search-jump`，判据读它）。
+      */
+      const end = at + wanted.length;
+      const rect = startRect(editor, scroll, at, rawText.length);
+      if (rect === null) return;
+      /*
+        **等一帧再落、落了才吃掉这一号。** 在正文页点另一章的命中：会话先换到那一章，这一拍画的是**眼前这个标签**这一页（换了章），它的这个 effect 先跑；
+        标签页那一层随后才把这个标签摆回原来那一章、给那一章新开一个标签（`TabsProvider` 的「会话 → 标签」）。当场落的话，眼前这一页吃掉了这一号、清掉，
+        新开的那个标签挂上时已经没有这一号了——作者落在章首（e2e find-write 抓到的）。等一帧：这一页被摆回原章时 cleanup 撤掉这一帧，这一号留给新标签。
+      */
+      const requestId = writingTarget.requestId;
+      const frame = window.requestAnimationFrame(() => {
+        if (!editor.isConnected || handledWritingTargetRef.current === requestId) return;
+        handledWritingTargetRef.current = requestId;
+        scroll.scrollTop = scrollTopToShow(scroll, rect.top, JUMP_TOP);
+        const top = scroll.scrollTop;
+        const caret = rangeBetween(editor, end, end);
+        const nativeSelection = window.getSelection();
+        if (caret !== null && nativeSelection !== null) {
+          editor.focus({ preventScroll: true });
+          nativeSelection.removeAllRanges();
+          nativeSelection.addRange(caret);
+          // 放光标不该挪滚动：浏览器顺手滚了就滚回来（同 `restoreCaret`）。
+          if (scroll.scrollTop !== top) scroll.scrollTop = top;
+        }
+        scroll.dataset.searchJump = `${at}:${end}`;
+        // 号取负的：`jumpFlash` 也给段落链接用，那一路的号从 1 往上数，两路同时闪时 `key` 不撞。
+        setJumpFlash({ requestId: -requestId, rects: selectionLineRects(editor, scroll, at, end) });
+        onWritingTargetHandledRef.current?.();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
     if (writingTarget.beatId === null) {
       scroll.scrollTop = 0;
+      if (wanted !== "") scroll.dataset.searchJump = "start";
       handledWritingTargetRef.current = writingTarget.requestId;
       onWritingTargetHandledRef.current?.();
       return;
@@ -2037,7 +2085,8 @@ export function PlainTextManuscript({
     scroll.scrollTop = scrollTopToShow(scroll, visual.rects[0]?.top ?? 0, 72);
     handledWritingTargetRef.current = writingTarget.requestId;
     onWritingTargetHandledRef.current?.();
-  }, [beatBands, beatVisuals, chapterKey, writingTarget]);
+    // `text`：搜索那一路量不到位置时等下一次重画再试（同 `jump`）。
+  }, [beatBands, beatVisuals, chapterKey, writingTarget, text]);
 
   /**
    * 章内查找点名的那一处（还有底栏引用条、粘贴后放光标，都走 `reveal`）：选中它，需要的话滚到看得见。
@@ -2057,10 +2106,11 @@ export function PlainTextManuscript({
    * 放进正文时，选区浮层可能还画着（作者先点了协作栏）；查找那几下把正文里的原生选区撤掉时，浮层要当场接上。等 `selectionchange` 来再记会
    * 晚一帧：两层叠一帧，或者一帧什么都没有（e2e 逐帧量到过两层叠的那一帧）。layout effect 里的更新在这一帧画之前就做完。
    */
-  // 挂上那一刻摆回光标（`restoreCaret`，只一次；章换了不再摆——那是另一个标签的事）。
+  // 挂上那一刻摆回光标（`restoreCaret`，只一次；章换了不再摆——那是另一个标签的事）。带 `chapterId` 的等到那一章再摆（重开书，见 `restoreCaret`）。
   const caretToRestore = useRef(restoreCaret);
   useLayoutEffect(() => {
     const wanted = caretToRestore.current;
+    if (wanted !== null && wanted.chapterId !== undefined && wanted.chapterId !== chapterKey) return;
     caretToRestore.current = null;
     const editor = editorRef.current;
     const nativeSelection = window.getSelection();
@@ -2078,7 +2128,7 @@ export function PlainTextManuscript({
     nativeSelection.addRange(range);
     // 放选区不该挪滚动（滚到哪由这个标签的记忆摆）：浏览器顺手滚了就滚回来。
     if (scroll !== null && scroll.scrollTop !== top) scroll.scrollTop = top;
-  }, []);
+  }, [chapterKey]);
 
   useLayoutEffect(() => {
     if (reveal === null || handledRevealRef.current === reveal.requestId) {
@@ -3123,6 +3173,12 @@ export function PlainTextManuscript({
           : { background: `color-mix(in srgb, ${String(look.surface.backgroundColor)} calc(${surfaceAlpha} * 100%), transparent)` }),
         // 顶上叠着的那一块（`topInset`）底下留空白；浏览器自己把光标滚进来（打字到边上、Tab 进来）时也让出这一块（`scroll-padding-top`）。
         ...(topInset > 0 && !embedded ? { paddingTop: topInset, scrollPaddingTop: topInset } : {}),
+        /*
+          打字时光标下面留一截空白（单子 FINDWRITE 第 6 节：「写到章末时，光标贴着窗口最底下」）：浏览器自己把光标滚进来时（打字、回车、方向键挪光标）
+          让出底下 `CARET_ROOM_BELOW` 这一截。只有浏览器滚光标那一下认它，作者自己滚（滚轮、拖滚动条）不受影响、不被拽回去。章末那一截最多到正文底下
+          留的那段（`pb-16` + `py-5`，作者 11-14 · A 定的，没动）。
+        */
+        ...(embedded ? {} : { scrollPaddingBottom: CARET_ROOM_BELOW }),
       }}
       data-theme-bg-key={surfaceAlpha === undefined ? "fffdf9" : undefined}
       // 滚到哪记在这个标签的记忆里（作者 11-15 批的标签页，单子 order-tabs：「每个标签记着自己的样子……滚动位置」，`pageMemory.tsx`）：切走再切回来、两个正文标签各是各的。

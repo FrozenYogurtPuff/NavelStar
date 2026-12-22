@@ -223,6 +223,7 @@ describe("左侧分类", () => {
     // ~~七项~~ 11-19 加了「正文排版」（单子 order-1119-layout-text B 第 1 条：正文工具栏「字」那一套在设置里也有一份），紧跟「外观」。
     // ~~八项~~ 11-26 加了「在 AI 工具里连接」（MCP 第一步 1b），紧跟「模型」。
     // ~~九项~~ 12-09 加了「关于」（版本和这一版的更新说明，EXP-BATCH46 第 2 条），排在「开发者」后面、最后一个。
+    // ~~十项~~ 12-23 加了「快捷键」（FINDWRITE 第 6 节），排在「开发者」前面。
     expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "appearance",
       "typography",
@@ -232,6 +233,7 @@ describe("左侧分类", () => {
       "rules",
       "skills",
       "persona",
+      "shortcuts",
       "developer",
       "about",
     ]);
@@ -280,6 +282,7 @@ describe("左侧分类", () => {
       "works",
       "skills",
       "persona",
+      "shortcuts",
       "developer",
       "about",
     ]);

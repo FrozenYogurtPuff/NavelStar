@@ -158,6 +158,11 @@ export type NarrativePoint = {
 /** A one-shot navigation request from plan references into the manuscript. */
 export type WritingTarget = NarrativePoint & {
   requestId: number;
+  /**
+   * 落到正文里的哪几个字（全书搜索点一条正文命中，单子 FINDWRITE 第 2 节，作者 12-22 清单 14）：滚到这一章里第一处、那几个字亮一下、光标放在
+   * 它后面。找不到（那一章刚改过）就照没给，落到章首。不给是原来那样：节拍的开头，或者章首。
+   */
+  find?: string;
 };
 
 /**

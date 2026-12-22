@@ -107,6 +107,18 @@ async function watchComposition(page: Page): Promise<() => Promise<string[]>> {
 /** 屏幕上这一章的字（同编辑区存字的取法：`innerText`，不换行的空格换回空格）。 */
 const screenText = (page: Page) => editor(page).evaluate((root) => (root as HTMLElement).innerText.replaceAll(" ", " "));
 
+/** 章树上这一章那一行的字数（`CHARACTER_COUNT_RULE` 那一格）。 */
+const chapterCount = (page: Page, title: string) =>
+  page
+    .getByRole("complementary")
+    .first()
+    .getByRole("button")
+    .filter({ hasText: title })
+    .first()
+    .locator('span[title^="按字符数"]')
+    .textContent()
+    .then((text) => Number(text));
+
 async function compose(cdp: CDPSession, text: string) {
   await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
 }
@@ -146,6 +158,15 @@ test("拼字中途全自动模式采纳了这一章开头那一句：组到一�
   provider.releaseStandIn();
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, "青绫纸").startsWith(PROPOSED), { timeout: 30_000 }).toBe(true);
   await expect(seededCard(page)).toHaveAttribute("data-card-status", "adopted", { timeout: 30_000 });
+  /*
+    页面接过书了才上屏（FINDWRITE 第 8 节）。~~盘上是 AI 那一份、卡上「已采纳」就上屏~~：那两样都不等于页面接过书——全自动替身回包一到，卡先照已采纳画
+    （`landAiAdoptions` 的 `adoptedAhead`），书要等 `GET /work` 读回来才接。打包版快，接书之前就上屏了：上屏那一笔带着原来那一份当底稿，到后端撞 409
+    `base_changed`，出「两边都改了」那一句、两颗钮，字没丢（GATEFAST built-w6 红的那一次；拉长「读回书」那一步每次都这样，报告 worker-out/findwrite/report.md
+    第 8 节）——那是「作者那一笔已经在路上」那一种时机（adopt-b4），这一条问的是「拼字中途外面改了」。判据：章树上这一章的字数换成书里那一份的
+    （拼着的字不进字数；接书之前是原来那一份的，原来那一句比 AI 那一句多一个字）。
+  */
+  const landed = readChapterTextFromDisk(world.packagePath, "青绫纸").replace(/\s/g, "").length;
+  await expect.poll(() => chapterCount(page, "青绫纸"), { timeout: 30_000 }).toBe(landed);
   // 组到一半的字还在屏幕上，没被重铺冲掉；这次组字也没被浏览器丢掉。
   await expect(editor(page)).toContainText("可火光shen已经亮了");
   expect(await composition()).toEqual(["compositionstart:"]);

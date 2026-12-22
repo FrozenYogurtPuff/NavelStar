@@ -657,6 +657,34 @@ function AddRowField({
 }
 
 /**
+ * 光标放进某一章的正文（改完章名按回车 / ✓ 之后，FINDWRITE 第 6 节）：那一章的正文那一格（`data-page-scroll="write:manuscript:<章>"` 里的可编辑区）
+ * 挂着就当场给；还没挂上（刚建、刚切过去）就逐帧等，最多 `FOCUS_BODY_FRAMES` 帧。光标原来就在正文里就不挪；不在的话放在开头（新建的一章是空的）。
+ * 只读的正文（拆合在路上、看历史、别处开着）照样给焦点：作者看得见光标落在哪，打不进字是那几样自己的事。
+ */
+const FOCUS_BODY_FRAMES = 30;
+function focusChapterBody(chapterId: string): void {
+  let frames = 0;
+  const attempt = () => {
+    const body = document.querySelector<HTMLElement>(`[data-page-scroll="${CSS.escape(`write:manuscript:${chapterId}`)}"] [role="textbox"]`);
+    if (body === null) {
+      frames += 1;
+      if (frames < FOCUS_BODY_FRAMES) window.requestAnimationFrame(attempt);
+      return;
+    }
+    body.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (selection !== null && (selection.rangeCount === 0 || !body.contains(selection.anchorNode))) {
+      selection.removeAllRanges();
+      const start = document.createRange();
+      start.setStart(body, 0);
+      start.collapse(true);
+      selection.addRange(start);
+    }
+  };
+  attempt();
+}
+
+/**
  * 左栏章那一行的就地改名：「＋ 添加章」和空书引导那颗「建第一章」（2026-10-05 起同一条，`createUnnamedChapterIn`）建出来的那一章，
  * 那一行当场变成它。作者 2026-10-04：「点击添加章的时候，先创建好新章
  * 节（默认名 未命名）、再进入章名编辑模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」。
@@ -1285,6 +1313,8 @@ function StructureTree({
     // 画着影子的时候改不动章名（同 `confirmRename`）：框留着，影子收了再按。
     if (treeLocked) return;
     setRenamingChapterId(null);
+    // 回车 / ✓ 落了名字，光标进这一章的正文（FINDWRITE 第 6 节：「光标现在没落在任何地方」）。作者 10-04 定的次序照旧：先建「未命名」、全选改名，这是改名之后那一下。
+    focusChapterBody(chapterId);
     const name = chapterDraft.trim();
     if (name === session.planWork.chapters.find((one) => one.id === chapterId)?.title) return;
     session.renameChapter(chapterId, name);
@@ -6943,10 +6973,13 @@ export function WriteSurface() {
   const peekMemory = usePageMemoryPeek();
   const tabFocused = useTabFocused();
   const focusHandoff = useFocusHandoff();
-  const [caretToRestore] = useState<{ from: number; to: number; focus?: boolean } | null>(() => {
+  const [caretToRestore] = useState<{ from: number; to: number; focus?: boolean; chapterId?: string } | null>(() => {
     if (!tabFocused) return null;
     const held = peekMemory("write:caret") as { chapterId: string; from: number; to: number } | undefined;
     if (held !== undefined && held.chapterId === chapter?.id) return { from: held.from, to: held.to };
+    // 重开书、刷新（FINDWRITE 第 3 节，`tabs/writeSpots.ts` 塞进来的那一格，带 `write:reopened-caret`）：这一页挂上那一刻会话还停在第一章，标签页那一层随后才摆到
+    // 这个标签那一章——带上是哪一章，正文那一格等摆到了再放。
+    if (held !== undefined && peekMemory("write:reopened-caret") === true) return { from: held.from, to: held.to, chapterId: held.chapterId };
     // 换章那一刻焦点在上一个标签的正文里（不经焦点换的那一下）：焦点跟过来，光标放在开头（~~同一个编辑器换了字，焦点本来就在~~：标签页里换章是另一页）。
     return focusHandoff() ? { from: 0, to: 0, focus: true } : null;
   });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Fetched, SearchHit, SearchResults } from "./api/writes";
 import { searchWork } from "./api/writes";
 import {
@@ -6,7 +6,6 @@ import {
   SEARCH_IDLE_HINT,
   SEARCH_PLACEHOLDER,
   SEARCH_STRANDED_NOTICE,
-  SEARCH_TRUNCATED_NOTICE,
   hitActionLabel,
   hitFieldLabel,
   hitKey,
@@ -14,10 +13,13 @@ import {
   hitMomentTitle,
   jumpToHit,
   searchFailureMessage,
+  searchGroups,
+  searchMoreNotice,
   searchNothingFoundMessage,
   type ShownHit,
 } from "./search";
 import { LAYER } from "./layers";
+import { landOnHit } from "./searchLanding";
 import { useSearchHotkey } from "./searchHotkey";
 import { useSession } from "./session";
 import { Glyph } from "./ui";
@@ -60,22 +62,50 @@ export function SearchLayer() {
    * 输入法的（撤掉拼到一半的字），不接。⌘K 那一半在下面 `useSearchHotkey`（`searchHotkey.ts`；~~创作页左栏那颗按钮旁边，`VariantAWrite` 的
    * `StructureTree`~~，单子 SEARCHALL 提到全局）。
    */
+  /*
+    打开之前光标在哪（单子 FINDWRITE 第 4 节：「⌘K 打开再按 Esc，光标现在丢了。改成回到打开之前的地方，正文里就回到原来那个字后面」）。打开那一拍、
+    搜索框拿焦点之前记下：焦点在哪个元素上、那时的选区（正文是可编辑区，光标就是一段折叠的选区）。Esc / 点遮罩关掉时摆回去；点了一条命中走过去的不摆
+    （焦点该落在命中那一处，`openHit`）。~~搜索框 `autoFocus`~~：那样焦点在这一层的 layout effect 之前就被拿走了，记不到原来那一处；现在记完再把焦点给搜索框。
+  */
+  const before = useRef<{ element: HTMLElement | null; range: Range | null } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const element = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    const selection = window.getSelection();
+    const range = element !== null && selection !== null && selection.rangeCount > 0 && element.contains(selection.getRangeAt(0).startContainer) ? selection.getRangeAt(0).cloneRange() : null;
+    before.current = { element, range };
+    document.querySelector<HTMLInputElement>("[data-search-input]")?.focus();
+  }, [open]);
+  const closeBack = () => {
+    close(false);
+    const held = before.current;
+    before.current = null;
+    if (held === null || held.element === null || !held.element.isConnected) return;
+    held.element.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (held.range !== null && selection !== null && held.range.startContainer.isConnected) {
+      selection.removeAllRanges();
+      selection.addRange(held.range);
+    }
+  };
+  const closeBackRef = useRef(closeBack);
+  closeBackRef.current = closeBack;
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
-      close(false);
+      closeBackRef.current();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, close]);
   if (!open) return null;
-  return <SearchPanel />;
+  return <SearchPanel onDismiss={closeBack} />;
 }
 
-function SearchPanel() {
+function SearchPanel({ onDismiss }: { onDismiss: () => void }) {
   const session = useSession();
   const [query, setQuery] = useState("");
   /** 输入法正在拼字（`compositionstart` 到 `compositionend`）：框里是拼音字母，不是作者要搜的词。 */
@@ -133,12 +163,41 @@ function SearchPanel() {
    */
   const stale = composing || (found !== null && found.for !== query);
 
+  /**
+   * 上下键选哪一条（单子 FINDWRITE 第 4 节「上下键选结果，回车打开，选中的那条要看得见」）：下标照 `hits` 的次序（就是画出来的次序，类挨着类）。
+   * 新的一份回来回到第一条；没有结果、替换开着时不选。输入法正拼着字时上下键、回车是输入法的（选候选字、上屏），不接。
+   */
+  const shown = !replacing && found !== null && found.result.ok && found.result.value.query.trim() !== "" ? found.result.value.hits : [];
+  const [active, setActive] = useState(0);
+  const [activeFor, setActiveFor] = useState(found);
+  if (activeFor !== found) {
+    setActiveFor(found);
+    setActive(0);
+  }
+  const onKeys = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || composing || event.keyCode === 229) return;
+    if (shown.length === 0) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setActive((held) => Math.min(shown.length - 1, Math.max(0, Math.min(held, shown.length - 1) + step)));
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const hit = shown[Math.min(active, shown.length - 1)];
+      if (hit !== undefined) openHit(hit);
+    }
+  };
+
   const openHit = (hit: ShownHit) => {
     // 旧的那一份点下去会把作者送到一个和框里这个词无关的地方去（EXP-BATCH45 第 3 条）。`inert` 已经挡住真鼠标和键盘，这一闸挡的是
     // 不认 `inert` 的浏览器（还有不实现它的 jsdom）。
     if (stale) return;
     if (jumpToHit(session, hit)) {
       session.setSearchOpen(false);
+      // 落到那一格（FINDWRITE 第 2 节，`searchLanding.ts`）：那一页画出来再找。正文命中由正文那一格自己落（`WritingTarget.find`）。
+      landOnHit(hit);
       return;
     }
     setStranded(true);
@@ -147,7 +206,7 @@ function SearchPanel() {
   return (
     <div
       className={`absolute inset-0 ${LAYER.modal} grid place-items-start bg-(color:--c-172c2a)/35 pt-24 backdrop-blur-[2px]`}
-      onClick={() => session.setSearchOpen(false)}
+      onClick={onDismiss}
     >
       <div
         className="mx-auto flex max-h-[70vh] w-[560px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-(color:--c-fffdf9) shadow-2xl"
@@ -156,10 +215,10 @@ function SearchPanel() {
         <div className="flex shrink-0 items-center gap-3 border-b border-(color:--c-e1d8ce) px-5 py-4">
           <span className="text-xl text-(color:--c-a1968b)">⌕</span>
           <input
-            autoFocus
             data-search-input=""
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeys}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={(event) => {
               // 上屏的字以框里的为准：各家浏览器上屏那一下的 input 和 compositionend 谁先谁后不一样。后到的那一下 input 是同一个字，
@@ -187,10 +246,10 @@ function SearchPanel() {
         {replacing ? (
           <BookReplace query={query} />
         ) : (
-          <SearchBody found={found?.result ?? null} stale={stale} onOpen={openHit} />
+          <SearchBody found={found?.result ?? null} stale={stale} onOpen={openHit} active={shown[Math.min(active, shown.length - 1)] ?? null} />
         )}
-        {/* 「点不过去」和「没全列」都摆在滚动区外面：一句在列表里面的话，作者滚
-            到别处就看不见了，而这两句说的都是整次搜索的事。 */}
+        {/* 「点不过去」摆在滚动区外面：一句在列表里面的话，作者滚到别处就看不见了，而这一句说的是整次搜索的事。~~「没全列」也在这里~~：
+            FINDWRITE 第 1 节起是每一类各说各的（「还有 N 条未列出」），说的是那一类，摆在那一类末尾。 */}
         {stranded && (
           <p
             role="status"
@@ -208,11 +267,14 @@ function SearchBody({
   found,
   stale,
   onOpen,
+  active,
 }: {
   found: Fetched<SearchResults> | null;
   /** 画着的是上一个词的结果（见 `SearchPanel` 的 `stale`）：列表变淡、点不动。 */
   stale: boolean;
   onOpen: (hit: SearchHit) => void;
+  /** 上下键选着的那一条（回车打开它），`null` = 没有。 */
+  active: SearchHit | null;
 }) {
   if (found === null) return <Quiet>{SEARCH_IDLE_HINT}</Quiet>;
   if (!found.ok)
@@ -233,36 +295,34 @@ function SearchBody({
     return <Quiet>{searchNothingFoundMessage(results.query)}</Quiet>;
 
   return (
-    <>
-      <ul
-        aria-label="搜索结果"
-        aria-busy={stale || undefined}
-        data-search-stale={stale ? "" : undefined}
-        inert={stale}
-        className={`min-h-0 flex-1 overflow-y-auto px-2 py-2 transition-opacity ${stale ? "opacity-50" : ""}`}
-      >
-        {/* `hits` 照后端给的次序画。**这里没有 `sort`，也不许有**——见 `search.ts`
-            顶上那一段。 */}
-        {results.hits.map((hit) => (
-          <li key={hitKey(hit)}>
-            {/* 只有一处的时候不说「1 处」——那是噪音，作者要的是「哪一条里多」。 */}
-            <HitRow
-              hit={hit}
-              badge={hit.count > 1 ? `${hit.count} 处` : null}
-              onOpen={onOpen}
-            />
-          </li>
-        ))}
-      </ul>
-      {results.truncated && (
-        <p
-          role="status"
-          className="shrink-0 border-t border-(color:--c-e1d8ce) bg-(color:--c-f6f2ea) px-5 py-2.5 text-[12px] text-(color:--c-8d8277)"
-        >
-          {SEARCH_TRUNCATED_NOTICE}
-        </p>
-      )}
-    </>
+    <ul
+      aria-label="搜索结果"
+      aria-busy={stale || undefined}
+      data-search-stale={stale ? "" : undefined}
+      inert={stale}
+      className={`min-h-0 flex-1 overflow-y-auto px-2 py-2 transition-opacity ${stale ? "opacity-50" : ""}`}
+    >
+      {/* 按类分组画（单子 FINDWRITE 第 1 节）：一类一个标题、底下那几条、没列全就在末尾说还差几条。类的先后、一类里的先后都照后端给的
+          （`searchGroups` 照 `groups` 切）。**这里没有 `sort`，也不许有**——见 `search.ts` 顶上那一段。 */}
+      {searchGroups(results).map((group) => (
+        <li key={group.kind} data-search-group={group.kind}>
+          <h3 className="px-4 pt-2 pb-1 text-[11px] font-medium text-(color:--c-8d8278)">{group.label}</h3>
+          <ul aria-label={group.label}>
+            {group.hits.map((hit) => (
+              <li key={hitKey(hit)}>
+                {/* 只有一处的时候不说「1 处」——那是噪音，作者要的是「哪一条里多」。 */}
+                <HitRow hit={hit} badge={hit.count > 1 ? `${hit.count} 处` : null} onOpen={onOpen} active={hit === active} />
+              </li>
+            ))}
+          </ul>
+          {group.more > 0 && (
+            <p data-search-more="" className="px-4 pt-0.5 pb-2 text-[12px] text-(color:--c-8d8277)">
+              {searchMoreNotice(group.more)}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -283,20 +343,29 @@ function HitRow<T extends ShownHit>({
   hit,
   badge,
   onOpen,
+  active,
 }: {
   hit: T;
   /** 右边那一枚角标。`null` = 这一条不摆角标。 */
   badge: string | null;
   onOpen: (hit: T) => void;
+  /** 上下键选着它（FINDWRITE 第 4 节）：底色同悬停、左边一道竖线，滚进看得见的地方。 */
+  active: boolean;
 }) {
   const session = useSession();
   const moment = hitMomentTitle(session.planWork, hit);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={hitActionLabel(session.planWork, hit)}
+      data-search-active={active ? "" : undefined}
       onClick={() => onOpen(hit)}
-      className="group flex w-full flex-col gap-1 rounded-xl px-4 py-2.5 text-left hover:bg-(color:--c-f5f1eb)"
+      className={`group flex w-full flex-col gap-1 rounded-xl px-4 py-2.5 text-left hover:bg-(color:--c-f5f1eb) ${active ? "bg-(color:--c-f5f1eb) shadow-[inset_3px_0_0_var(--c-2f4f4a)]" : ""}`}
     >
       <span className="flex items-center gap-2 text-[13px]">
         <span className="shrink-0 rounded-md bg-(color:--c-ece7e0) px-1.5 py-0.5 text-[11px] text-(color:--c-8d8278)">

@@ -69,7 +69,7 @@ export const rowTitle = (row: Pick<ReplaceRow, "kind" | "title">): string => `${
 
 /** 这一行是哪一格：「正文」「别名」「说明 · 青绫抵司」「驻地 · 初始」（字段名、那一刻，同全书搜索那一格）。 */
 export function rowField(work: Work, row: Pick<ReplaceRow, "kind" | "field" | "timePointId" | "title" | "id"> & { slotName?: string | null }): string {
-  const shown = { kind: row.kind, id: row.id, title: row.title, field: row.field, timePointId: row.timePointId, path: "", excerpt: "", fieldName: row.slotName ?? null };
+  const shown = { kind: row.kind, id: row.id, title: row.title, field: row.field, timePointId: row.timePointId, path: "", excerpt: "", match: "", fieldName: row.slotName ?? null };
   const label = hitFieldLabel(shown);
   const moment = hitMomentTitle(work, shown);
   return moment === null ? label : `${label} · ${moment}`;
@@ -142,3 +142,6 @@ export function undoneMessage(notUndone: readonly string[]): string {
 export const replaceFailedMessage = (reason: string): string => `替换失败：${reason}`;
 export const undoFailedMessage = (reason: string): string => `撤回失败：${reason}`;
 export const previewFailedMessage = (reason: string): string => `预览失败：${reason}`;
+
+/** 重开替换那一格时「撤回替换」旁边那一句（FINDWRITE 第 5 节）：撤的是哪一次。 */
+export const lastReplaceLine = (find: string, replace: string): string => `上一次全书替换：「${find}」→「${replace}」`;

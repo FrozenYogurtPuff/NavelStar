@@ -21,7 +21,10 @@ def test_search_matches_golden_case_exactly() -> None:
 def test_search_finds_snapshot_only_text_in_story_order() -> None:
     case = GOLDEN
     result = search_work(case["work"], "已熄", 50)
-    assert result["hits"] == [hit for hit in case["expect"]["hits"] if hit["field"] == "snapshot" and hit["timePointId"] == "a-time" and hit["id"] == "ca"]
+    # `match` 是这一次中的字（「已熄」），golden 那一份是「星火」那一次的：比的时候不看它。
+    expected = [hit for hit in case["expect"]["hits"] if hit["field"] == "snapshot" and hit["timePointId"] == "a-time" and hit["id"] == "ca"]
+    assert [{**hit, "match": None} for hit in result["hits"]] == [{**hit, "match": None} for hit in expected]
+    assert result["hits"][0]["match"] == "已熄"
     assert result["hits"][0]["timePointId"] == "a-time"
 
 
@@ -31,17 +34,27 @@ def test_search_counts_repeated_keyword_in_one_field() -> None:
     assert hit["count"] == 2
 
 
-def test_search_truncates_after_limit() -> None:
+def test_search_truncates_each_kind_after_limit_and_says_how_many_are_left() -> None:
+    """`limit` 是每一类最多几条（FINDWRITE 第 1 节；~~整次一共 3 条，3 条全是章~~）：章 9 条只列 3 条、说还差 6 条，后面的卷、节点、卡照样列出来。"""
     case = GOLDEN
     result = search_work(case["work"], "星火", 3)
     assert result["truncated"] is True
-    assert len(result["hits"]) == 3
+    assert result["groups"] == [
+        {"kind": "chapter", "count": 3, "more": 6},
+        {"kind": "volume", "count": 2, "more": 0},
+        {"kind": "planNode", "count": 2, "more": 0},
+        {"kind": "concept", "count": 3, "more": 1},
+        {"kind": "relation", "count": 3, "more": 0},
+        {"kind": "material", "count": 3, "more": 0},
+    ]
+    full = case["expect"]["hits"]
+    assert result["hits"] == [hit for kind in ["chapter", "volume", "planNode", "concept", "relation", "material"] for hit in [one for one in full if one["kind"] == kind][:3]]
 
 
 def test_search_empty_query_returns_no_hits() -> None:
     case = GOLDEN
     for query in ("", "   ", "\t"):
-        assert search_work(case["work"], query) == {"query": query, "truncated": False, "hits": []}
+        assert search_work(case["work"], query) == {"query": query, "truncated": False, "hits": [], "groups": []}
 
 
 def test_search_route_returns_declared_shape_and_preserves_query(tmp_path: Path) -> None:
@@ -53,7 +66,7 @@ def test_search_route_returns_declared_shape_and_preserves_query(tmp_path: Path)
         empty = client.get("/search", params={"q": "  "})
     assert response.status_code == 200
     assert response.json() == search_work(case["work"], "星火", 3)
-    assert empty.json() == {"query": "  ", "truncated": False, "hits": []}
+    assert empty.json() == {"query": "  ", "truncated": False, "hits": [], "groups": []}
 
 
 def test_search_excerpt_marks_both_truncated_sides() -> None:

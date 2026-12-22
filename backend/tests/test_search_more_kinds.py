@@ -74,9 +74,9 @@ def test_story_line_name_and_description_are_searched_in_line_order() -> None:
 def test_time_node_title_and_description_are_searched_with_folder_path() -> None:
     hits = _hits(_book(), "青绫", "timeNode")
     assert [_shape(hit) for hit in hits] == [
-        ("timeNode", "tf", "description", "卷一时间", "", None, 1),
-        # 文件夹里的时间点：`path` 是「文件夹 / 自己」，同计划节点「线 / 上层 / 自己」那一种写法。
+        # 名字对得上的排在这一类最前（FINDWRITE 第 1 节）。文件夹里的时间点：`path` 是「文件夹 / 自己」，同计划节点「线 / 上层 / 自己」那一种写法。
         ("timeNode", "tp", "title", "青绫抵司", "卷一时间 / 青绫抵司", None, 1),
+        ("timeNode", "tf", "description", "卷一时间", "", None, 1),
         ("timeNode", "tq", "description", "雨夜", "", None, 1),
     ]
     # 时间轴自己不是「某一刻的那一份」：`timePointId` 是 null（前端不写「在某一刻」）。
@@ -92,19 +92,24 @@ def test_writing_rule_text_is_searched_and_titled_by_its_first_line() -> None:
 def test_note_body_is_searched_with_first_line_title_and_folder_path() -> None:
     hits = _hits(_book(), "青绫", "note")
     assert [_shape(hit) for hit in hits] == [
+        # 第一行（笔记的名字）对得上的排前面（FINDWRITE 第 1 节）。
+        ("note", "n2", "body", "青绫的颜色要前后一致", "", None, 1),
         # 标题是第一行不空的那一行、去掉两头空白（同前端 `noteTitle`）；`path` 是外层文件夹 / 里层文件夹 / 自己。
         ("note", "n1", "body", "信没拆", "伏笔 / 第三章 / 信没拆", None, 1),
-        ("note", "n2", "body", "青绫的颜色要前后一致", "", None, 1),
     ]
-    assert hits[0]["excerpt"] == "\n  信没拆  \n青绫纸上有水渍"
+    assert hits[1]["excerpt"] == "\n  信没拆  \n青绫纸上有水渍"
 
 
-def test_new_kinds_come_after_the_old_six_in_a_fixed_order() -> None:
-    kinds = [hit["kind"] for hit in search_work(_book(), "青绫", 200)["hits"]]
+def test_kinds_with_a_name_match_come_first_then_the_rest_each_in_the_fixed_order() -> None:
+    """~~新四类排在老六类后面，次序固定~~：FINDWRITE 第 1 节起有名字对得上的那几类在前（故事线「青绫主线」、时间点「青绫抵司」、
+    笔记第一行「青绫的颜色…」），再是别的（章、资料、守则）；两段里各照 `SEARCH_FIELDS` 的次序。"""
+    result = search_work(_book(), "青绫", 200)
+    kinds = [hit["kind"] for hit in result["hits"]]
     assert kinds == [
-        "chapter", "material",
-        "line", "line", "timeNode", "timeNode", "timeNode", "writingRule", "note", "note",
+        "line", "line", "timeNode", "timeNode", "timeNode", "note", "note",
+        "chapter", "material", "writingRule",
     ]
+    assert [group["kind"] for group in result["groups"]] == ["line", "timeNode", "note", "chapter", "material", "writingRule"]
 
 
 def test_search_route_finds_the_four_kinds_in_a_real_package(tmp_path: Path) -> None:
@@ -118,11 +123,11 @@ def test_search_route_finds_the_four_kinds_in_a_real_package(tmp_path: Path) -> 
     assert shapes == [
         ("line", "l1", "title", "青绫主线", "", None, 1),
         ("line", "l2", "description", "暗线", "", None, 1),
-        ("timeNode", "tf", "description", "卷一时间", "", None, 1),
         ("timeNode", "tp", "title", "青绫抵司", "卷一时间 / 青绫抵司", None, 1),
+        ("timeNode", "tf", "description", "卷一时间", "", None, 1),
         ("timeNode", "tq", "description", "雨夜", "", None, 1),
-        ("writingRule", "r1", "text", "不写青绫以外的纸名", "", None, 1),
-        # 笔记按最后修改时间倒序（`GET /work` 排的）：n2 改得晚，在前。
+        # n2 第一行对得上、排在笔记这一类前面（n2 也改得晚，`GET /work` 本来就排在前）。
         ("note", "n2", "body", "青绫的颜色要前后一致", "", None, 1),
         ("note", "n1", "body", "信没拆", "伏笔 / 第三章 / 信没拆", None, 1),
+        ("writingRule", "r1", "text", "不写青绫以外的纸名", "", None, 1),
     ]

@@ -9,6 +9,7 @@ import { AppearancePanel } from "./AppearancePanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import { AboutPanel } from "./AboutPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
+import { ShortcutsPanel } from "./ShortcutsPanel";
 import { ModelPanel } from "./ModelPanel";
 import {
   categoriesFor,
@@ -46,6 +47,8 @@ const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
   skills: "pen",
   persona: "thought",
   works: "folder",
+  // 「快捷键」（FINDWRITE 第 6 节）：已有的 `plan`（⌘ 那个字形，不新画）。
+  shortcuts: "plan",
   // 「开发者」：同图标栏「调试」那一颗（单子 order-debug-mode 第 1 节）。
   developer: "railDebug",
   // 「关于」（EXP-BATCH46 第 2 条）：版本号 + 更新说明——一颗小星（`ui.tsx` 的 `spark`，「这一版新了什么」）。
@@ -234,6 +237,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             {activeCategory.id === "rules" && <WritingRulesPanel />}
             {activeCategory.id === "skills" && <SkillsPanel />}
             {activeCategory.id === "persona" && <PersonaPanel />}
+            {activeCategory.id === "shortcuts" && <ShortcutsPanel />}
             {activeCategory.id === "developer" && <DeveloperPanel />}
             {activeCategory.id === "about" && <AboutPanel />}
             {activeCategory.id === "appearance" && <AppearancePanel />}
