@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { work } from "./fixture";
 import {
+  chartDotCount,
   chronologyAxis,
   chronologyRows,
   defaultChapterExpansion,
+  defaultRowExpansion,
+  FIRST_LOOK_DOTS,
+  firstLookExpansion,
   type ChronologyAxis,
 } from "./chronology";
 import { narrativeIndex, pointRank } from "./model";
@@ -609,5 +613,87 @@ describe("chronologyRows", () => {
   it("keeps the axis in story order however it is folded", () => {
     const { rows } = rowsWith(["sf2"]);
     expect(rows.map((row) => row.id)).toEqual(["sf1", "sf2", "t1", "t2", "sf3"]);
+  });
+});
+
+// --- 第一次进来展开到哪（UIPOLISH 7）------------------------------------------
+
+/**
+ * 通读清单 12-22 之后的小项：写开了的书第一次进时序图，两条轴全折，整张图只有两个点（`shots/08-时序图.png`）。
+ * 改成从最外层往里一层层展开，直到露出的点不少于 8 个或者全展开。
+ *
+ * 夹具里再塞 45 个时刻进「入司之前」，时刻多于 40 个，行就照旧规矩全折（`defaultRowExpansion`）——先断言旧缺省确实只剩几个点，判据才说得出两样话。
+ */
+describe("firstLookExpansion · 第一次进来展开到图上有东西可看", () => {
+  const crowded = scoped({
+    timeNodes: [
+      ...work.timeNodes,
+      ...Array.from({ length: 45 }, (_, index) => ({
+        id: `x${index}`,
+        parentId: "sf1",
+        position: 100 + index,
+        kind: "point" as const,
+        title: `填充 ${index}`,
+        description: "",
+      })),
+    ],
+  });
+  const dots = (book: Work, mode: "node" | "chapter", expanded: Set<string>, rowExpanded: Set<string>) =>
+    chartDotCount(chronologyAxis(book, mode, { lineId: "l1", expanded, rowExpanded }));
+  const allFolders = (book: Work) => new Set(book.timeNodes.filter((node) => node.kind === "folder").map((node) => node.id));
+  const allNodes = (book: Work) => new Set(book.nodes.map((node) => node.id));
+
+  it("旧缺省（计划节点序列全折、行全折）点不到 8 个", () => {
+    expect(dots(crowded, "node", new Set(), defaultRowExpansion(crowded))).toBeLessThan(FIRST_LOOK_DOTS);
+  });
+
+  it("计划节点序：展开到不少于 8 个点，或者全展开", () => {
+    const first = firstLookExpansion(crowded, "node", "l1");
+    const shown = dots(crowded, "node", first.expanded, first.rowExpanded);
+    const full = dots(crowded, "node", allNodes(crowded), allFolders(crowded));
+    expect(shown).toBeGreaterThanOrEqual(Math.min(FIRST_LOOK_DOTS, full));
+    expect(shown).toBeGreaterThan(dots(crowded, "node", new Set(), defaultRowExpansion(crowded)));
+  });
+
+  it("一层层往里开：够了就停，不多开一层", () => {
+    const first = firstLookExpansion(crowded, "node", "l1");
+    // 第 1 层（最外层的文件夹、根节点）就够了：更深的那几格还收着。
+    const deepFolders = [...first.rowExpanded].filter((id) => crowded.timeNodes.find((node) => node.id === id)?.parentId !== null);
+    expect(first.rowExpanded.has("sf1")).toBe(true);
+    expect(first.rowExpanded.has("sf2")).toBe(true);
+    expect(deepFolders).toEqual([]);
+    expect(dots(crowded, "node", first.expanded, first.rowExpanded)).toBeGreaterThanOrEqual(FIRST_LOOK_DOTS);
+  });
+
+  it("全书章序：卷照旧展开，行也开到够", () => {
+    const first = firstLookExpansion(crowded, "chapter", "l1");
+    for (const id of defaultChapterExpansion(crowded)) expect(first.expanded.has(id)).toBe(true);
+    expect(dots(crowded, "chapter", first.expanded, first.rowExpanded)).toBeGreaterThanOrEqual(
+      Math.min(FIRST_LOOK_DOTS, dots(crowded, "chapter", new Set([...defaultChapterExpansion(crowded), ...crowded.chapters.map((one) => one.id)]), allFolders(crowded))),
+    );
+    expect(dots(crowded, "chapter", first.expanded, first.rowExpanded)).toBeGreaterThan(dots(crowded, "chapter", defaultChapterExpansion(crowded), defaultRowExpansion(crowded)));
+  });
+
+  it("缺省那一份已经够看：原样不动", () => {
+    const enough = dots(work, "chapter", defaultChapterExpansion(work), defaultRowExpansion(work));
+    expect(enough).toBeGreaterThanOrEqual(FIRST_LOOK_DOTS);
+    const first = firstLookExpansion(work, "chapter", "l1");
+    expect(first.expanded).toEqual(defaultChapterExpansion(work));
+    expect(first.rowExpanded).toEqual(defaultRowExpansion(work));
+  });
+
+  it("怎么开都凑不够 8 个：全展开", () => {
+    const sparse = scoped({ nodes: work.nodes.filter((node) => node.lineId === "l1").slice(0, 3) });
+    const first = firstLookExpansion(sparse, "node", "l1");
+    const full = dots(sparse, "node", allNodes(sparse), allFolders(sparse));
+    expect(full).toBeLessThan(FIRST_LOOK_DOTS);
+    expect(dots(sparse, "node", first.expanded, first.rowExpanded)).toBe(full);
+  });
+
+  it("计划节点序：没选中的那条线也各自开到够（换线不会又是全折）", () => {
+    const first = firstLookExpansion(crowded, "node", "l1");
+    const other = firstLookExpansion(crowded, "node", "l2");
+    const l2Parents = crowded.nodes.filter((node) => node.lineId === "l2" && crowded.nodes.some((child) => child.parentId === node.id)).map((node) => node.id);
+    for (const id of l2Parents) expect(first.expanded.has(id)).toBe(other.expanded.has(id));
   });
 });

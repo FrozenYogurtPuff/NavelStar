@@ -474,3 +474,100 @@ export function defaultRowExpansion(work: Work): Set<string> {
     ? new Set(folders.map((folder) => folder.id))
     : new Set();
 }
+
+/** 图上此刻画着几个点：一列在一行上至多一个点（同 `Chart` 那一层按行合并），落不到行上的不算。 */
+export function chartDotCount(axis: ChronologyAxis): number {
+  let count = 0;
+  axis.columns.forEach((column) => {
+    const rows = new Set<number>();
+    column.marks.forEach((mark) => {
+      const at = mark.timePointId ? axis.rowOfPoint.get(mark.timePointId) : undefined;
+      if (at !== undefined) rows.add(at);
+    });
+    count += rows.size;
+  });
+  return count;
+}
+
+/** 第一次进来至少要露出这么多个点（通读清单 12-22 之后的小项，单子 UIPOLISH 7）。 */
+export const FIRST_LOOK_DOTS = 8;
+
+/**
+ * 第一次进时序图时两条轴各展开到哪（通读清单 12-22 之后的小项，单子 UIPOLISH 7）。~~行照 `defaultRowExpansion`（时刻多于 40 个就全折）、计划节点序的列全折~~：
+ * 一本写开了的书一进来两条轴全折，整张图只有两个点。
+ *
+ * 从缺省那一份（`defaultRowExpansion`；章序那一面卷照旧展开，`defaultChapterExpansion`）起，**从最外层往里一层层展开**——第 L 层是两条轴上深度 < L 的
+ * 每一格都打开——直到图上的点不少于 `FIRST_LOOK_DOTS` 个，或者再没有能展开的。只在第一次（页记忆里还没有这一格）用；作者自己折过、展开过的照旧记着，不再动它。
+ *
+ * 计划节点序按线：每条线各自数到够（列的 id 各线不重，一并收进一份）；行那一轴跟着此刻选中的那条线。
+ */
+export function firstLookExpansion(
+  work: Work,
+  mode: ChronologyMode,
+  lineId: string | null,
+): { expanded: Set<string>; rowExpanded: Set<string> } {
+  const folderDepth = new Map<string, number>();
+  timeOrder(work).flat.forEach(({ node, depth }: { node: TimeNode; depth: number }) => {
+    if (node.kind === "folder") folderDepth.set(node.id, depth);
+  });
+  const rowsAt = (level: number) => {
+    const rows = defaultRowExpansion(work);
+    folderDepth.forEach((depth, id) => {
+      if (depth < level) rows.add(id);
+    });
+    return rows;
+  };
+  const maxRowDepth = Math.max(-1, ...folderDepth.values()) + 1;
+
+  /** 一面里每一格能展开的列（有孩子的）在第几层。 */
+  const columnDepths = (line: string | null): Map<string, number> => {
+    const depths = new Map<string, number>();
+    if (mode === "node") {
+      const walk = (node: PlanNode, depth: number) => {
+        const children = childrenOf(work, node);
+        if (children.length === 0) return;
+        depths.set(node.id, depth);
+        children.forEach((child) => walk(child, depth + 1));
+      };
+      rootNodesOf(work, line ?? "").forEach((node) => walk(node, 0));
+      return depths;
+    }
+    const known = new Set(work.volumes.map((volume) => volume.id));
+    work.volumes.forEach((volume) => {
+      if (work.chapters.some((chapter) => chapter.volumeId === volume.id)) depths.set(volume.id, 0);
+    });
+    work.chapters.forEach((chapter) => {
+      if (chapter.beats.length === 0) return;
+      const loose = chapter.volumeId === null || !known.has(chapter.volumeId);
+      depths.set(chapter.id, loose ? 0 : 1);
+    });
+    return depths;
+  };
+  const base = mode === "node" ? new Set<string>() : defaultChapterExpansion(work);
+  const columnsAt = (depths: Map<string, number>, level: number) => {
+    const expanded = new Set(base);
+    depths.forEach((depth, id) => {
+      if (depth < level) expanded.add(id);
+    });
+    return expanded;
+  };
+  /** 这一面（这一条线）数到够要展开到第几层。 */
+  const levelFor = (line: string | null) => {
+    const depths = columnDepths(line);
+    const deepest = Math.max(maxRowDepth, Math.max(-1, ...depths.values()) + 1);
+    for (let level = 0; level < deepest; level += 1) {
+      const axis = chronologyAxis(work, mode, { lineId: line ?? "", expanded: columnsAt(depths, level), rowExpanded: rowsAt(level) });
+      if (chartDotCount(axis) >= FIRST_LOOK_DOTS) return level;
+    }
+    return deepest;
+  };
+
+  const level = levelFor(lineId);
+  if (mode === "chapter") return { expanded: columnsAt(columnDepths(null), level), rowExpanded: rowsAt(level) };
+  const expanded = new Set<string>();
+  work.lines.forEach((line) => {
+    const own = line.id === lineId ? level : levelFor(line.id);
+    columnsAt(columnDepths(line.id), own).forEach((id) => expanded.add(id));
+  });
+  return { expanded, rowExpanded: rowsAt(level) };
+}

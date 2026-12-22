@@ -3,8 +3,7 @@ import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import {
   chronologyAxis,
-  defaultChapterExpansion,
-  defaultRowExpansion,
+  firstLookExpansion,
   type ChartColumn,
   type ChartMark,
   type ChronologyMode,
@@ -82,6 +81,7 @@ function Mark({ x, y, color, tier }: { x: number; y: number; color: string; tier
   if (tier === "carried") {
     return (
       <circle
+        data-chart-mark=""
         cx={x}
         cy={y}
         r={3.5}
@@ -95,6 +95,7 @@ function Mark({ x, y, color, tier }: { x: number; y: number; color: string; tier
   }
   return (
     <circle
+      data-chart-mark=""
       cx={x}
       cy={y}
       r={4}
@@ -445,18 +446,19 @@ export function ChronologySurface() {
   const currentWork = session.planWork;
   // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：排法、展开的列和行、图滚到哪（`data-page-scroll`）。
   const [mode, setMode] = useRemembered<ChronologyMode>("plan-chronology:mode", "node");
-  const [nodeExpanded, setNodeExpanded] = useRemembered<Set<string>>("plan-chronology:node-expanded", () => new Set());
-  const [chapterExpanded, setChapterExpanded] = useRemembered<Set<string>>("plan-chronology:chapter-expanded", () =>
-    defaultChapterExpansion(currentWork),
-  );
+  /*
+    第一次进来展开到图上有东西可看（通读清单 12-22 之后的小项，单子 UIPOLISH 7，`firstLookExpansion`）：从最外层往里一层层展开，直到露出的点不少于 8 个或者全展开。
+    ~~列全折（计划节点序）/ 只展开卷（全书章序），行照 `defaultRowExpansion`~~：写开了的书一进来整张图只有两个点。只在页记忆里还没有这一格时算（`useRemembered`
+    的初值），作者自己折过、展开过的照旧记着；同一面的列和行一起算一次（`firstLook`）。
+  */
+  const firstLookRef = useRef<Partial<Record<ChronologyMode, ReturnType<typeof firstLookExpansion>>>>({});
+  const firstLook = (of: ChronologyMode) => (firstLookRef.current[of] ??= firstLookExpansion(currentWork, of, session.lineId));
+  const [nodeExpanded, setNodeExpanded] = useRemembered<Set<string>>("plan-chronology:node-expanded", () => firstLook("node").expanded);
+  const [chapterExpanded, setChapterExpanded] = useRemembered<Set<string>>("plan-chronology:chapter-expanded", () => firstLook("chapter").expanded);
   // Each mode keeps its own vertical fold: the timeline is the same, but how
   // much of it you want open differs between reading a line and reading the book.
-  const [nodeRows, setNodeRows] = useRemembered<Set<string>>("plan-chronology:node-rows", () =>
-    defaultRowExpansion(currentWork),
-  );
-  const [chapterRows, setChapterRows] = useRemembered<Set<string>>("plan-chronology:chapter-rows", () =>
-    defaultRowExpansion(currentWork),
-  );
+  const [nodeRows, setNodeRows] = useRemembered<Set<string>>("plan-chronology:node-rows", () => firstLook("node").rowExpanded);
+  const [chapterRows, setChapterRows] = useRemembered<Set<string>>("plan-chronology:chapter-rows", () => firstLook("chapter").rowExpanded);
   useRestorePageScroll("plan-chronology");
 
   const expanded = mode === "node" ? nodeExpanded : chapterExpanded;
