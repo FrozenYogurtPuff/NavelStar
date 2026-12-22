@@ -18,7 +18,8 @@ export function ShortcutsPanel() {
                   <td className="py-2 text-right">
                     {row.keys.map((keys, index) => (
                       <span key={index}>
-                        {index > 0 && <span className="px-1.5 text-(color:--c-b2a79c)">/</span>}
+                        {/* 「/」同这一页抬头那一行小字（`data-settings-scope`）一档：~~`--c-b2a79c`~~ 对纸面只有 2.2:1，不到 3:1（e2e default-contrast，gate-2 红）。 */}
+                        {index > 0 && <span className="px-1.5 text-(color:--c-978c82)">/</span>}
                         <kbd className="rounded-md border border-(color:--c-e1d8ce) bg-(color:--c-f6f2ea) px-1.5 py-0.5 font-sans text-[12px] text-(color:--c-4d4540)">
                           {keysLabel(keys)}
                         </kbd>
