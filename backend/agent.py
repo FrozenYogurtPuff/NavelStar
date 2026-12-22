@@ -4416,12 +4416,35 @@ def _live_usage_event_class() -> Any:
     return LiveUsageEvent
 
 
+# 对话模型自己的回复没说完就断了（AITRUST 第 2 条）：这一轮末尾说一句（`_reply_cut`）。正文那一路见 `writer.CUT_SENTENCES`。
+REPLY_CUT_SENTENCES: dict[str, str] = {
+    "length": "（回复未写完：已达到模型的输出长度上限。）",
+    "content_filter": "（回复未写完：服务商的内容审核拦截了后面的内容。）",
+}
+
+
+def _reply_cut(messages: list[Any], noted: list[str]) -> list[Any]:
+    """这一轮最后那一条回复是因为长度上限 / 内容拦截断掉的、而且已经说了字：末尾加一段那一句（`REPLY_CUT_SENTENCES`），记进 `noted`（事件流
+    收尾时推出去）。存下的、下一轮重发给模型的都是加过的这一份。没断的原样交回。"""
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    last = next((index for index in range(len(messages) - 1, -1, -1) if isinstance(messages[index], ModelResponse)), None)
+    if last is None:
+        return messages
+    response = messages[last]
+    note = REPLY_CUT_SENTENCES.get(str(response.finish_reason))
+    if note is None or not any(isinstance(part, TextPart) and part.content.strip() for part in response.parts):
+        return messages
+    noted.append(note)
+    return [*messages[:last], replace(response, parts=[*response.parts, TextPart(note)]), *messages[last + 1:]]
+
+
 def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
                              live: _LiveRound | None = None,
                              describe: Callable[[BaseException], str] = describe_run_error,
                              local_call: Callable[[Any], bool] = lambda _call_id: False,
                              refine_code: Callable[[str | None, Exception], str | None] = lambda code, _error: code,
-                             persona: PersonaRound | None = None) -> Any:
+                             persona: PersonaRound | None = None, reply_note: Callable[[], str | None] = lambda: None) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
@@ -4538,6 +4561,16 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                     async for event in auto_retry.with_side_events(persona.rewrite()):
                         async for one in self.persona_events(event):
                             yield one
+            # 对话模型自己的回复被长度截断 / 内容拦截断了（AITRUST 第 2 条，`_reply_cut`）：这一轮照常收尾，末尾另起一段说一句（存下的那一份里也有它）。
+            note = reply_note()
+            if note is not None and not self._error and not self._cancelled_run:
+                from pydantic_ai.messages import TextPart
+
+                part = TextPart(note)
+                async for event in super().handle_text_start(part):
+                    yield event
+                async for event in super().handle_text_end(part):
+                    yield event
             async for event in super().after_stream():
                 yield event
 
@@ -4913,8 +4946,10 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     # 这一轮正常跑完、存下了（`on_complete`）：回答的原文留给起标题那一次（作者 11-18，`thread_title`）。停掉、出错的轮 `on_complete` 不来，这里是空的。
     completed_reply: list[str] = []
 
+    reply_cut: list[str] = []
+
     async def on_complete(result: Any) -> None:
-        messages = list(result.new_messages())
+        messages = _reply_cut(list(result.new_messages()), reply_cut)
         persist_round(messages, deps.close())
         completed_reply.append(_reply_text(messages))
 
@@ -4946,6 +4981,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         local_call=lambda call_id: deps.approval is not None and call_id == deps.approval.call_id,
         refine_code=refine_code,
         persona=persona,
+        reply_note=lambda: reply_cut[0] if reply_cut else None,
     )
     # 这一轮可能交给正文模型写：作者批准了一张（开跑时就挂上了），或者这一档起草了就写（允许修改·连贯、全自动模式）。
     writes = deps.approval is not None or mode in WRITE_ON_DRAFT_MODES

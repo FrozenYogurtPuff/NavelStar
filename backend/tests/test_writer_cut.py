@@ -166,3 +166,23 @@ def test_unfinished_prose_goes_into_the_list_marked_on_the_card_and_in_the_reply
     decided = auto_step.adopt_on_backend(str(book), THREAD, [{"itemId": item["id"], "decision": "adopt"}], [], None)
     assert decided[item["id"]]["outcome"] == "refused" and decided[item["id"]]["code"] == auto_step.PROSE_INCOMPLETE
     assert list_thread_items(book, THREAD)[0]["status"] == "pending"
+
+
+@pytest.mark.parametrize(("finish", "note"), [("length", "（回复未写完：已达到模型的输出长度上限。）"),
+                                             ("content_filter", "（回复未写完：服务商的内容审核拦截了后面的内容。）")])
+def test_a_chat_reply_cut_short_says_so_at_the_end_of_the_round(seeded: Path, monkeypatch: pytest.MonkeyPatch, finish: str, note: str) -> None:
+    """判据：对话模型自己的回复被长度截断 / 内容拦截断了：这一轮照常收尾（不是出错），末尾另起一段说明；存下的那一轮、下一轮重发给模型的历史里也有这一句。
+    变异点：~~断了照样当说完了~~。"""
+    import backend.agent as agent_module
+    from backend.collab import load_history
+    from backend.tests.conftest import run_agui_dispatch
+
+    seen: list[dict[str, Any]] = []
+    model = _openai([_openai_reply("这一章的问题有三处：第一，", finish)], seen)
+    monkeypatch.setattr(agent_module, "configured_model", lambda *args: model)
+    status, streamed = run_agui_dispatch(seeded, "t-cut", "run-1", "看看这一章", "", {"kind": "chapter", "id": "c3"})
+    assert status == 200 and "RUN_ERROR" not in streamed and "RUN_FINISHED" in streamed
+    assert json.dumps(note, ensure_ascii=False)[1:-1] in streamed
+    replayed = json.dumps([getattr(part, "content", None) for message in load_history(seeded, "t-cut") for part in getattr(message, "parts", [])],
+                          ensure_ascii=False, default=str)
+    assert note in replayed and "这一章的问题有三处：第一，" in replayed
