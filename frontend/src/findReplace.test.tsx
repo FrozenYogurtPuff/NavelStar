@@ -10,6 +10,7 @@ import {
 import { emptyWork, work } from "./fixture";
 import { COMPOSING } from "./ime.testkit";
 import { shiftBeatRangesAcrossEdits } from "./manuscript";
+import { selectManuscriptRange } from "./test-setup";
 import { SessionProvider } from "./session";
 import type { BeatTextRange, Work } from "./types";
 import { VariantA } from "./variants/VariantA";
@@ -431,6 +432,71 @@ describe("章内查找 · 接到正文上", () => {
     });
     expect(notPrevented).toBe(false);
     expect(findField()).toBeTruthy();
+  });
+
+  /**
+   * 通读清单 11（CONTROL 12-22 手试）：查找条开着、光标回到正文，再按 ⌘F——~~光标留在正文、接着打的字写进正文~~。现在光标回查找框、
+   * 框里的字全选（接着打的字换掉它），这一条不关、替换为那一格的字照留。Ctrl+F（Windows）同一条路。
+   */
+  it.each([
+    ["⌘F", { metaKey: true }],
+    ["Ctrl+F", { ctrlKey: true }],
+  ])("查找条开着时在正文上再按 %s：光标回查找框、全选框里的字，替换为照留、这一条不关", (_name, modifier) => {
+    stub();
+    openWriteSurface(work);
+    fireEvent.keyDown(editorBox(), { key: "f", ...modifier });
+    typeInto(findField(), "沈砚");
+    typeInto(replaceField(), "沈砚儿");
+    editorBox().focus();
+    expect(document.activeElement).toBe(editorBox());
+    const notPrevented = fireEvent.keyDown(editorBox(), { key: "f", ...modifier });
+    expect(notPrevented).toBe(false);
+    const needle = findField() as HTMLInputElement;
+    expect(document.activeElement).toBe(needle);
+    expect([needle.selectionStart, needle.selectionEnd]).toEqual([0, "沈砚".length]);
+    expect((replaceField() as HTMLInputElement).value).toBe("沈砚儿");
+    expect(screen.getByText("第 1 / 共 3 处")).toBeTruthy();
+  });
+
+  it("正文里选着一段字时按 ⌘F：那段字填进查找框；开着时再选一段再按，换成新选的那段", () => {
+    stub();
+    openWriteSurface(work);
+    const first = editorBox().textContent ?? "";
+    const at = first.indexOf("沈砚");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const pick = (from: number, to: number) => {
+      editorBox().focus();
+      const range = selectManuscriptRange(editorBox(), from, to);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent.mouseUp(editorBox());
+    };
+    pick(at, at + 2);
+    fireEvent.keyDown(editorBox(), { key: "f", metaKey: true });
+    const needle = findField() as HTMLInputElement;
+    expect(needle.value).toBe("沈砚");
+    expect(document.activeElement).toBe(needle);
+    expect([needle.selectionStart, needle.selectionEnd]).toEqual([0, 2]);
+    expect(screen.getByText("第 1 / 共 3 处")).toBeTruthy();
+
+    const other = first.indexOf("青绫");
+    expect(other).toBeGreaterThanOrEqual(0);
+    pick(other, other + 2);
+    fireEvent.keyDown(editorBox(), { key: "f", metaKey: true });
+    expect(needle.value).toBe("青绫");
+    expect(document.activeElement).toBe(needle);
+    expect([needle.selectionStart, needle.selectionEnd]).toEqual([0, 2]);
+  });
+
+  it("输入法组字中按 ⌘F 不抢：光标留在正文，查找框里的字不动", () => {
+    stub();
+    openWriteSurface(work);
+    fireEvent.keyDown(editorBox(), { key: "f", metaKey: true });
+    typeInto(findField(), "沈砚");
+    editorBox().focus();
+    fireEvent.keyDown(editorBox(), { key: "f", metaKey: true, isComposing: true });
+    expect(document.activeElement).toBe(editorBox());
+    expect((findField() as HTMLInputElement).value).toBe("沈砚");
   });
 
   it("在正文上按 Esc 关掉这一条，包里一个字都没写", async () => {

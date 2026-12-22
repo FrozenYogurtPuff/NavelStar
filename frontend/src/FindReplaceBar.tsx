@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { imeComposing } from "./ime";
 import {
   applyTextEdits,
@@ -18,12 +18,25 @@ import {
  * 自己存一份的话，作者在正文里敲字、或者采纳了一条提议，这一条上的命中数就会开始
  * 说另一份稿子的事。
  */
+/** 父层在这一条已经开着时再按 ⌘F（`VariantAWrite` 的键盘那一层）用：光标回查找框、全选框里的字；给了 `seed` 就先换成它（正文里选着的那段字）。 */
+export type FindReplaceBarHandle = { focusNeedle: (seed: string | null) => void };
+
 export function FindReplaceBar({
   text,
+  seed = "",
+  onSeedUsed,
   onTextChange,
   onReveal,
   onClose,
+  ref,
 }: {
+  /**
+   * 打开这一条时查找框里先填的字（作者按 ⌘F 那一刻正文里选着的那段；空串 = 不填）。**只在这一条挂上的那一下读**：读完调
+   * `onSeedUsed`，父层清掉，换章重挂（`key={chapter.id}`）时不再把上一章选的字带过去。
+   */
+  seed?: string;
+  onSeedUsed?: () => void;
+  ref?: Ref<FindReplaceBarHandle>;
   /** 当前这一章的正文。**只有这一章**——扫描的范围就是这一个字符串。 */
   text: string;
   /**
@@ -47,11 +60,37 @@ export function FindReplaceBar({
    */
   const [cursor, setCursor] = useState(0);
   const needleRef = useRef<HTMLInputElement>(null);
+  /**
+   * 「光标回查找框并全选」的号：每要一次加一。全选放在提交之后的 layout effect 里做——同一下里换了框里的字（`seed`）的话，
+   * React 改 `value` 会把选区挪到末尾，先选后改就白选了。
+   */
+  const [selectAll, setSelectAll] = useState(0);
+  useLayoutEffect(() => {
+    if (selectAll === 0) return;
+    needleRef.current?.focus();
+    needleRef.current?.select();
+  }, [selectAll]);
 
-  // 这一条一出现，光标就在查找框里。作者按 ⌘F 是为了打字，不是为了再点一下。
+  // 这一条一出现，光标就在查找框里。作者按 ⌘F 是为了打字，不是为了再点一下。正文里选着字时先填进来（`seed`）。
   useEffect(() => {
     needleRef.current?.focus();
+    if (seed !== "") retarget(seed, caseSensitive);
+    setSelectAll((value) => value + 1);
+    onSeedUsed?.();
+    // 只在挂上的那一下：之后再按 ⌘F 走 `focusNeedle`。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * 已经开着时再按 ⌘F（同浏览器、常见编辑器）：光标回查找框、全选框里的字，接着打的字换掉它。~~什么都不做~~：光标留在正文里，接着打的字
+   * 写进了正文（通读清单 11，CONTROL 12-22 手试）。替换为那一格的字、区分大小写照留；正文里选着字（`seed`）就换成它、从第一处数起。
+   */
+  useImperativeHandle(ref, () => ({
+    focusNeedle: (next) => {
+      if (next !== null && next !== "" && next !== needle) retarget(next, caseSensitive);
+      setSelectAll((value) => value + 1);
+    },
+  }));
 
   /**
    * 当前这一章里的每一处命中。**每次输入都重算**：命中数是屏幕上唯一一处告诉作者
