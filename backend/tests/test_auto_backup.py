@@ -295,6 +295,8 @@ def test_three_hours_with_nothing_changed_add_no_file_and_touch_none(app: FastAP
         computed.append(path)
         return real(path, skip)
 
+    for path in ("/work", "/packages", "/agent/threads"):  # 页面打开时读的那几样先读一遍：协作库头一次被读到才建出来（一串空表）
+        _ok(client.get(path))
     monkeypatch.setattr(auto_backup, "_compute_digest", counted)
     time.sleep(2.1)  # 过了「刚写过」那一段（`RACY_NANOSECONDS`），指纹记得住
     for step in range(1, 361):
