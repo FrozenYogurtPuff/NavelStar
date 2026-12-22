@@ -34,6 +34,7 @@ def register(app: FastAPI) -> None:
     )
     def search_current_work(
         q: str = "",
+        # 每一类最多几条（单子 FINDWRITE 第 1 节；~~整次一共几条~~）。
         limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT,
         package: str | None = None,
     ) -> dict[str, Any]:

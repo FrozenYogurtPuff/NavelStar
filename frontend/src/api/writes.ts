@@ -3463,6 +3463,7 @@ export async function undoChapterStructure(
 
 export type SearchHit = components["schemas"]["SearchHit"];
 export type SearchResults = components["schemas"]["SearchResults"];
+export type SearchGroup = components["schemas"]["SearchGroup"];
 export type SearchHitKind = SearchHit["kind"];
 
 /**
@@ -3503,17 +3504,49 @@ function isSearchHit(value: unknown): value is SearchHit {
     typeof field(value, "field") === "string" &&
     (timePointId === null || typeof timePointId === "string") &&
     typeof field(value, "count") === "number" &&
-    typeof field(value, "excerpt") === "string"
+    typeof field(value, "excerpt") === "string" &&
+    typeof field(value, "match") === "string"
   );
+}
+
+function isSearchGroup(value: unknown): value is SearchGroup {
+  const count = field(value, "count");
+  const more = field(value, "more");
+  return (
+    SEARCH_HIT_KINDS.includes(field(value, "kind") as SearchHitKind) &&
+    typeof count === "number" &&
+    Number.isInteger(count) &&
+    count > 0 &&
+    typeof more === "number" &&
+    Number.isInteger(more) &&
+    more >= 0
+  );
+}
+
+/**
+ * `groups` 要和 `hits` 对得上（单子 FINDWRITE 第 1 节）：一类挨着一类、条数加起来就是 `hits` 的条数、每一段里都是那一类。对不上就是读不懂的回包
+ * （`invalid_response`，同 `kind` 认不出来）：界面照 `groups` 切 `hits` 画，对不上的话一类的标题底下会画着别一类的命中。
+ */
+function groupsMatchHits(groups: readonly SearchGroup[], hits: readonly SearchHit[]): boolean {
+  let at = 0;
+  for (const group of groups) {
+    if (!hits.slice(at, at + group.count).every((hit) => hit.kind === group.kind)) return false;
+    at += group.count;
+  }
+  return at === hits.length && new Set(groups.map((group) => group.kind)).size === groups.length;
 }
 
 function isSearchResults(value: unknown): value is SearchResults {
   const hits = field(value, "hits");
+  const groups = field(value, "groups");
   return (
     typeof field(value, "query") === "string" &&
     typeof field(value, "truncated") === "boolean" &&
     Array.isArray(hits) &&
-    hits.every(isSearchHit)
+    hits.every(isSearchHit) &&
+    Array.isArray(groups) &&
+    groups.every(isSearchGroup) &&
+    groupsMatchHits(groups, hits)
   );
 }
 
@@ -3521,11 +3554,11 @@ function isSearchResults(value: unknown): value is SearchResults {
  * 全书搜索。**`hits` 的顺序是后端定的**（域序 + 字段序 + 故事时间序），这一层原样
  * 传上去，界面那一层也不许再排——见 `search.ts` 顶上那段。
  *
- * **不带 `limit`。** 那个数（`DEFAULT_SEARCH_LIMIT = 50`）归后端，前端带一个就是
- * 第二份会各自漂的默认值；而「这一次是不是被切掉了尾巴」不用前端算，回包里的
- * `truncated` 就是答案。整条路上前端对条数唯一要做的事，是把 `truncated` 说出来。
+ * **不带 `limit`。** 那个数（`DEFAULT_SEARCH_LIMIT`，每一类最多几条，FINDWRITE 起 10；~~整次 50 条~~）归后端，前端带一个就是
+ * 第二份会各自漂的默认值；而「这一次是不是被切掉了尾巴」不用前端算，回包里每一类的
+ * `more` 就是答案。整条路上前端对条数唯一要做的事，是把每一类的 `more` 说出来（~~把 `truncated` 说出来~~，FINDWRITE 第 1 节）。
  *
- * **空 `q` 不拦。** 后端对空词回 `{query, truncated: false, hits: []}`，不报错——
+ * **空 `q` 不拦。** 后端对空词回 `{query, truncated: false, hits: [], groups: []}`，不报错——
  * 前端再加一道「空词不发」的闸，就是把「后端说没有」和「前端没问」两件事混成一个
  * 状态，而界面要靠回包里那个 `query` 才分得清该显示初始态还是「没找到」。
  */

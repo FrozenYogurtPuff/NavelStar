@@ -1,4 +1,4 @@
-import type { SearchHitKind, WriteFailure } from "./api/writes";
+import type { SearchHit, SearchHitKind, SearchResults, WriteFailure } from "./api/writes";
 import { failedLine, failureReason } from "./failureReason";
 import { nodeById, timeNodeById } from "./model";
 import type { Session } from "./session";
@@ -18,7 +18,7 @@ import type { Work } from "./types";
  * 加上 `point_ranks`），前端再排一次就有了第二个顺序，而两者哪一个是「对的」没有
  * 任何测试问得出来——作者只会看见同一次搜索在两个版本里给出两份排名，并以为其中
  * 一份是相关度。所以这个文件里**没有一个 `sort`**，界面那一层照着 `hits` 的下标
- * 画。要分组展示是可以的，但也用不着：后端给的次序本身就是按域分好组的。
+ * 画。分组也照后端（单子 FINDWRITE 第 1 节）：`groups` 说 `hits` 里挨着的每一类占几条、还差几条没列，前端照着切（`searchGroups`），不自己数。
  *
  * 同一条规矩的另一头：`excerpt` 里的 `…` 是后端截出来的标记（`_excerpt` 前后各
  * 留 30 字），原样显示。前端再截一次，作者看见的省略号就有两个来源，而短的那一个
@@ -31,13 +31,42 @@ import type { Work } from "./types";
  */
 
 /**
- * `truncated` 为真时必须出现的那一句。
+ * 一类没列全时，那一类末尾的那一句（单子 FINDWRITE 第 1 节，作者 12-22 清单 12「哪一类没列全，在那一类末尾说还有多少」）。
  *
- * **不许静默截断。** 后端只回前 `limit` 条，剩下的连数都没数（`len(hits) > limit`
- * 是个布尔，不是差值），所以这里也说不出「还有几条」——能说的只有「没全列」。作者
- * 看不见这一句，就会把眼前这一屏当成全部，然后据此断定某个词全书只出现过这些次。
+ * **不许静默截断。** 作者看不见这一句，就会把眼前这一屏当成全部，然后据此断定某个词全书只出现过这些次。
+ * ~~整次搜索底下一句「还有更多，没全列——把词写得更长一些能少一些。」（`SEARCH_TRUNCATED_NOTICE`）~~：那时后端整次只收 50 条、剩下的
+ * 连数都没数，说不出还有几条；章排最前，名额被章占满，后面几类一条都出不来，这一句也说不出是哪一类没列全。现在每一类各有名额、各数到底。
+ */
+export function searchMoreNotice(more: number): string {
+  return `还有 ${more} 条未列出`;
+}
+
+/**
+ * 浮窗侧栏「连正文一起搜」那一段（`FloatSidebar` 的 `FulltextHits`）有哪一类没列全时那一句。那一段按卡合并、不分类，说不出是哪一类，照旧一句。
+ * ~~搜索层底下也用它~~：FINDWRITE 第 1 节起搜索层每一类末尾各说各的（`searchMoreNotice`）。
  */
 export const SEARCH_TRUNCATED_NOTICE = "还有更多，没全列——把词写得更长一些能少一些。";
+
+/** 结果里的一类：标题（类名）、这一类列出来的那几条、还差几条没列。 */
+export type SearchGroupShown = {
+  kind: SearchHitKind;
+  label: string;
+  hits: SearchHit[];
+  more: number;
+};
+
+/**
+ * 照回包的 `groups` 把 `hits` 切成一类一段（`api/writes.ts` 的 `groupsMatchHits` 已经核过对得上）。次序照后端：有名字对得上的那几类在前，
+ * 一类里名字对得上的在前——前端不重排。
+ */
+export function searchGroups(results: SearchResults): SearchGroupShown[] {
+  let at = 0;
+  return results.groups.map((group) => {
+    const hits = results.hits.slice(at, at + group.count);
+    at += group.count;
+    return { kind: group.kind, label: hitKindLabel(group.kind), hits, more: group.more };
+  });
+}
 
 /**
  * 还没搜的时候那一格里写什么。
@@ -165,7 +194,8 @@ const FIELD_LABELS: Record<SearchHitKind, Record<string, string>> = {
   // 「别名」同设定卡编辑区那几格（`TensedEditor` 的「别名 N」），「关系的值」同关系那一格（`RelationValueInline`）。字段值（`fieldValue`）不在这张表里：
   // 叫那一格字段自己的名字（`hitFieldLabel`）。EXP-BATCH4 单 21 · B4。
   concept: { title: "卡名", description: "说明", snapshot: "说明", aliases: "别名" },
-  relation: { description: "说明", snapshot: "说明", aliases: "别名", value: "关系的值" },
+  // 关系卡的 `title`（「甲 ↔ 乙」，FINDWRITE 第 1 节补搜的）同设定卡叫「卡名」。
+  relation: { title: "卡名", description: "说明", snapshot: "说明", aliases: "别名", value: "关系的值" },
   material: { title: "参考资料名", useWhen: "什么时候用", body: "正文" },
   // 后四类（单子 SEARCHALL）照浮窗卡上那几格的叫法：线名（故事线卡）、作用描述（计划页那一格、提议卡）、标题 / 说明（时间轴卡）、正文（守则卡、笔记）。
   line: { title: "线名", description: "作用描述" },

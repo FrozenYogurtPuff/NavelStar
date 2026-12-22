@@ -1,5 +1,5 @@
 {
-  "why": "全书关键词检索黄金合同。时间点 id 故意让字符串序 a-time,z-time 与故事时间序 z-time,a-time 相反；查询同时覆盖六个域、重复计数、关系显示名、纲目和卡片快照。",
+  "why": "全书关键词检索黄金合同。时间点 id 故意让字符串序 a-time,z-time 与故事时间序 z-time,a-time 相反；查询同时覆盖六个域、重复计数、关系显示名、纲目和卡片快照。 单子 FINDWRITE 第 1 节起：limit 是每一类最多几条，回包多 `groups`（每一类列了几条、还差几条），每条命中多 `match`（第一处中的原字）。",
   "work": {
     "title": "检索之书",
     "revision": 0,
@@ -162,7 +162,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "星火初见"
+        "excerpt": "星火初见",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -172,7 +173,8 @@
         "field": "text",
         "timePointId": null,
         "count": 2,
-        "excerpt": "前文铺垫。星火照亮长街，后来星火又照亮城门。"
+        "excerpt": "前文铺垫。星火照亮长街，后来星火又照亮城门。",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -182,7 +184,8 @@
         "field": "outline",
         "timePointId": null,
         "count": 1,
-        "excerpt": "章纲安排星火归来"
+        "excerpt": "章纲安排星火归来",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -192,7 +195,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "长段星火"
+        "excerpt": "长段星火",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -202,7 +206,8 @@
         "field": "text",
         "timePointId": null,
         "count": 1,
-        "excerpt": "…甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲星火乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙…"
+        "excerpt": "…甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲甲星火乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙乙…",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -212,7 +217,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "双次星火"
+        "excerpt": "双次星火",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -222,7 +228,8 @@
         "field": "text",
         "timePointId": null,
         "count": 2,
-        "excerpt": "…丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙星火丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁…"
+        "excerpt": "…丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙丙星火丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁丁…",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -232,7 +239,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "开头星火"
+        "excerpt": "开头星火",
+        "match": "星火"
       },
       {
         "kind": "chapter",
@@ -242,7 +250,8 @@
         "field": "text",
         "timePointId": null,
         "count": 1,
-        "excerpt": "星火开头庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚…"
+        "excerpt": "星火开头庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚庚…",
+        "match": "星火"
       },
       {
         "kind": "volume",
@@ -252,7 +261,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "星火卷"
+        "excerpt": "星火卷",
+        "match": "星火"
       },
       {
         "kind": "volume",
@@ -262,7 +272,8 @@
         "field": "outline",
         "timePointId": null,
         "count": 1,
-        "excerpt": "卷纲藏着星火"
+        "excerpt": "卷纲藏着星火",
+        "match": "星火"
       },
       {
         "kind": "planNode",
@@ -272,7 +283,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "追查星火"
+        "excerpt": "追查星火",
+        "match": "星火"
       },
       {
         "kind": "planNode",
@@ -282,7 +294,8 @@
         "field": "body",
         "timePointId": null,
         "count": 1,
-        "excerpt": "计划围绕星火推进"
+        "excerpt": "计划围绕星火推进",
+        "match": "星火"
       },
       {
         "kind": "concept",
@@ -292,7 +305,8 @@
         "field": "description",
         "timePointId": null,
         "count": 1,
-        "excerpt": "他看见星火。"
+        "excerpt": "他看见星火。",
+        "match": "星火"
       },
       {
         "kind": "concept",
@@ -302,7 +316,8 @@
         "field": "snapshot",
         "timePointId": "z-time",
         "count": 1,
-        "excerpt": "早时星火初燃"
+        "excerpt": "早时星火初燃",
+        "match": "星火"
       },
       {
         "kind": "concept",
@@ -312,7 +327,8 @@
         "field": "snapshot",
         "timePointId": "a-time",
         "count": 1,
-        "excerpt": "晚时星火已熄"
+        "excerpt": "晚时星火已熄",
+        "match": "星火"
       },
       {
         "kind": "concept",
@@ -322,7 +338,8 @@
         "field": "description",
         "timePointId": null,
         "count": 1,
-        "excerpt": "星火经过的地方"
+        "excerpt": "星火经过的地方",
+        "match": "星火"
       },
       {
         "kind": "relation",
@@ -332,7 +349,8 @@
         "field": "description",
         "timePointId": null,
         "count": 1,
-        "excerpt": "星火之夜建立联系"
+        "excerpt": "星火之夜建立联系",
+        "match": "星火"
       },
       {
         "kind": "relation",
@@ -342,7 +360,8 @@
         "field": "snapshot",
         "timePointId": "z-time",
         "count": 1,
-        "excerpt": "早时循着星火前行"
+        "excerpt": "早时循着星火前行",
+        "match": "星火"
       },
       {
         "kind": "relation",
@@ -352,7 +371,8 @@
         "field": "snapshot",
         "timePointId": "a-time",
         "count": 1,
-        "excerpt": "晚时仍记得星火"
+        "excerpt": "晚时仍记得星火",
+        "match": "星火"
       },
       {
         "kind": "material",
@@ -362,7 +382,8 @@
         "field": "title",
         "timePointId": null,
         "count": 1,
-        "excerpt": "星火考据"
+        "excerpt": "星火考据",
+        "match": "星火"
       },
       {
         "kind": "material",
@@ -372,7 +393,8 @@
         "field": "useWhen",
         "timePointId": null,
         "count": 1,
-        "excerpt": "写到星火时参考"
+        "excerpt": "写到星火时参考",
+        "match": "星火"
       },
       {
         "kind": "material",
@@ -382,7 +404,40 @@
         "field": "body",
         "timePointId": null,
         "count": 1,
-        "excerpt": "资料正文记录星火来源"
+        "excerpt": "资料正文记录星火来源",
+        "match": "星火"
+      }
+    ],
+    "groups": [
+      {
+        "kind": "chapter",
+        "count": 9,
+        "more": 0
+      },
+      {
+        "kind": "volume",
+        "count": 2,
+        "more": 0
+      },
+      {
+        "kind": "planNode",
+        "count": 2,
+        "more": 0
+      },
+      {
+        "kind": "concept",
+        "count": 4,
+        "more": 0
+      },
+      {
+        "kind": "relation",
+        "count": 3,
+        "more": 0
+      },
+      {
+        "kind": "material",
+        "count": 3,
+        "more": 0
       }
     ]
   }

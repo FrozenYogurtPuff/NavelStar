@@ -308,6 +308,7 @@ describe("连正文一起搜（GET /search）", () => {
     path: "",
     count,
     excerpt: `…${kind} ${id} ${field}…`,
+    match: id,
   });
 
   function stubSearch() {
@@ -324,6 +325,10 @@ describe("连正文一起搜（GET /search）", () => {
             query: q,
             truncated: false,
             hits: [hit("chapter", "c3", "title"), hit("chapter", "c3", "text", 2), hit("chapter", "c1", "outline"), hit("concept", "k3", "description")],
+            groups: [
+              { kind: "chapter", count: 3, more: 0 },
+              { kind: "concept", count: 1, more: 0 },
+            ],
           });
         }
         return base(input, init);

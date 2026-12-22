@@ -1,7 +1,10 @@
 """Keyword search over the loaded work aggregate."""
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any
 
 from . import field_templates
@@ -9,7 +12,10 @@ from .history_compare import first_line
 from .projection import point_ranks
 
 MAX_SEARCH_RESULTS = 200
-DEFAULT_SEARCH_LIMIT = 50
+# 每一类最多列几条（单子 FINDWRITE 第 1 节，作者 12-22 清单 12）。~~整次搜索一共 50 条，按固定次序收~~：章排最前，人名在正文里出现得多，
+# 50 个名额被章占满，后面的设定卡、时间点、笔记一条都出不来（《魔法少女放送中》副本搜「吉冈枫」：45 章、1 卷、4 个节点、0 张卡）。
+# 现在每一类各 10 条，哪一类没列全，那一类末尾说还差几条（`groups` 里的 `more`）。
+DEFAULT_SEARCH_LIMIT = 10
 # 每一域搜哪几格、命中按什么次序出来（域序是这张表的次序，域内是每一行的次序；卡的快照、字段值按故事时间）。
 # 单子 be-search（EXP-BATCH4 单 21 · B4）补了四样：设定卡、关系卡的 `aliases`（别名）和 `fieldValue`（分类字段表里每一格的值，最初那一份
 # 和每一刻），关系卡的 `value`（关系的值，线上那个字），计划节点的 `fieldValue`（所在那条线的节点模板里每一格）。~~设定卡只搜
@@ -19,7 +25,8 @@ SEARCH_FIELDS = {
     "volume": ("title", "outline"),
     "planNode": ("title", "body", "fieldValue"),
     "concept": ("title", "aliases", "description", "snapshot", "fieldValue"),
-    "relation": ("value", "aliases", "description", "snapshot", "fieldValue"),
+    # 关系卡的 `title` 是「甲 ↔ 乙」（两张设定卡的名字，同关系卡的抬头）：FINDWRITE 第 1 节补的，搜人名时这个人的关系一起出来。
+    "relation": ("title", "value", "aliases", "description", "snapshot", "fieldValue"),
     "material": ("title", "useWhen", "body"),
     # 单子 SEARCHALL（EXP-BATCH46 第 3 条，作者 12-08 批）补的四类，排在原来六类后面（原来那六类的次序、截断不变）。`kind` 和前端卡的类名同名
     # （`cardTemplates.ts` 的 `line` / `timeNode` / `writingRule` / `note`）：前端 `cardDirectory.ts` 的 `hitCard` 拿 `kind` 直接当卡的类。
@@ -49,6 +56,88 @@ def _excerpt(text: str, start: int, end: int) -> str:
     return ("…" if left else "") + text[left:right] + ("…" if right < len(text) else "")
 
 
+_SPACE = re.compile(r"\s+")
+
+
+def _squeeze(text: str) -> tuple[str, list[int]]:
+    """去掉所有空白（半角、全角空格、制表、换行）以后的字，和每个字在原文里的下标。"""
+    kept: list[str] = []
+    where: list[int] = []
+    for index, char in enumerate(text):
+        if not char.isspace():
+            kept.append(char)
+            where.append(index)
+    return "".join(kept), where
+
+
+@dataclass(frozen=True)
+class _Found:
+    count: int
+    start: int
+    end: int
+
+
+class _Matcher:
+    """一个词在一格字上中了几处、第一处在哪（原文的下标）。
+
+    两种比法（单子 FINDWRITE 第 1 节）：
+    - **名字、别名**（`name=True`）：两边都不看空白。卡名是「吉冈 枫」、搜「吉冈枫」对得上；反过来也一样。
+    - **别的格子**（正文、说明……）：照原样找这个词；词里夹着空白时，去掉空白的那个词也算（搜「吉冈 枫」找得到正文里的「吉冈枫」）。
+      ~~正文也两边都去空白~~：要把整章的字拷一份去掉空白、再一个个字对回原文，300 章的书每搜一次多出几十毫秒；正文里人名中间夹空格的写法
+      本来就少见，单子只要求名字、别名两头都不看空白。
+    """
+
+    def __init__(self, query: str) -> None:
+        self.query = query
+        self.tight = _SPACE.sub("", query)
+        self._either = (
+            re.compile(f"{re.escape(query)}|{re.escape(self.tight)}") if self.tight != query else None
+        )
+
+    def count(self, text: str, name: bool) -> int:
+        """只数几处（这一类的名额已经满了，用不着第一处在哪）。"""
+        if name:
+            return (text if _SPACE.search(text) is None else _squeeze(text)[0]).count(self.tight)
+        if self._either is None:
+            return text.count(self.query)
+        return sum(1 for _ in self._either.finditer(text))
+
+    def find(self, text: str, name: bool) -> _Found | None:
+        if name:
+            return self._find_squeezed(text)
+        if self._either is None:
+            count = text.count(self.query)
+            if not count:
+                return None
+            start = text.find(self.query)
+            return _Found(count, start, start + len(self.query))
+        first: re.Match[str] | None = None
+        count = 0
+        for match in self._either.finditer(text):
+            first = first or match
+            count += 1
+        return None if first is None else _Found(count, first.start(), first.end())
+
+    def _find_squeezed(self, text: str) -> _Found | None:
+        if _SPACE.search(text) is None:
+            # 多数名字里没有空白：不用一个个字拷一遍（300 章的书量过，拷的那一下比找本身还费时）。
+            return _plain(text, self.tight)
+        squeezed, where = _squeeze(text)
+        count = squeezed.count(self.tight)
+        if not count:
+            return None
+        at = squeezed.find(self.tight)
+        return _Found(count, where[at], where[at + len(self.tight) - 1] + 1)
+
+
+def _plain(text: str, word: str) -> _Found | None:
+    count = text.count(word)
+    if not count:
+        return None
+    start = text.find(word)
+    return _Found(count, start, start + len(word))
+
+
 def _hit(
     kind: str,
     item: Mapping[str, Any],
@@ -56,14 +145,10 @@ def _hit(
     path: str,
     field: str,
     text: str,
-    query: str,
+    found: _Found,
     time_point_id: str | None = None,
     slot: Mapping[str, Any] | None = None,
-) -> dict[str, Any] | None:
-    count = text.count(query)
-    if not count:
-        return None
-    start = text.find(query)
+) -> dict[str, Any]:
     hit = {
         "kind": kind,
         "id": str(item["id"]),
@@ -71,8 +156,10 @@ def _hit(
         "path": path,
         "field": field,
         "timePointId": time_point_id,
-        "count": count,
-        "excerpt": _excerpt(text, start, start + len(query)),
+        "count": found.count,
+        "excerpt": _excerpt(text, found.start, found.end),
+        # 第一处中的那几个字，原样（名字两边不看空白，中的可能是「吉冈 枫」）：前端点过去时拿它在那一格里找、滚过去、亮一下（第 2 节）。
+        "match": text[found.start : found.end],
     }
     if slot is not None:
         # 字段值那一条才有这两格：是哪一格（id 稳定、改名不变，名字是搜的那一刻模板里的）。别的命中没有这两格（`SearchHit` 里可选）。
@@ -81,22 +168,30 @@ def _hit(
     return hit
 
 
-class _Full(Exception):
-    """命中已经收到 limit + 1 条：后面的不用再找了，截断提示只要知道「还有」（EXP-BATCH45 第 3 条）。"""
+@dataclass
+class _Group:
+    """一类命中：名字对得上的、别的，各收到名额为止；`total` 一直数到底（末尾那句「还有几条」要它）。"""
+
+    names: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    rest: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    total: int = 0
 
 
 def search_work(
     work: Mapping[str, Any], query: str, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> dict[str, Any]:
-    """Search author-facing fields in deterministic domain and field order.
+    """在作者看得见的那几格里找一个词，按类分组（单子 FINDWRITE 第 1 节，作者 12-22 清单 12）。
 
-    命中收到 limit + 1 条就停（EXP-BATCH45 第 3 条；~~全部收完再截~~）：次序是固定的，前 limit 条、每条的命中次数、`truncated`
-    （多于 limit 条）都和收完再截一样。
+    - `limit` 是**每一类**最多几条（~~整次一共几条~~）。一类里名字、别名对得上的排在前面，别的照 `SEARCH_FIELDS` 的格子次序。
+    - 类的先后：有名字对得上的那几类排前面，再是别的；两段里各照 `SEARCH_FIELDS` 的次序。搜人名时设定卡、关系卡排在章前面。
+    - `hits` 是摊平的一列（类挨着类），`groups` 说这一列里每一类占几条、还差几条没列（`more`）。`truncated`：有哪一类没列全。
+    - 每一类都数到底（~~收到 limit + 1 条就停~~，EXP-BATCH45 第 3 条）：要说出「还有几条」，就得数完。只给名额内的那几条拼回包。
     """
     if not query.strip():
-        return {"query": query, "truncated": False, "hits": []}
+        return {"query": query, "truncated": False, "hits": [], "groups": []}
 
-    hits: list[dict[str, Any]] = []
+    matcher = _Matcher(query)
+    groups: dict[str, _Group] = {}
 
     def add(
         kind: str,
@@ -107,22 +202,44 @@ def search_work(
         text: str,
         time_point_id: str | None = None,
         slot: Mapping[str, Any] | None = None,
+        name: bool = False,
     ) -> None:
-        hit = _hit(kind, item, title, path, field, text, query, time_point_id, slot)
-        if hit is not None:
-            hits.append(hit)
-            if len(hits) > limit:
-                raise _Full
+        group = groups.get(kind)
+        if group is not None and len(group.names if name else group.rest) >= limit:
+            # 这一类这一段的名额满了：只数有没有中，不截摘录、不拼回包。
+            if matcher.count(text, name):
+                group.total += 1
+            return
+        found = matcher.find(text, name)
+        if found is None:
+            return
+        group = groups.setdefault(kind, _Group())
+        group.total += 1
+        (group.names if name else group.rest).append(_hit(kind, item, title, path, field, text, found, time_point_id, slot))
 
-    try:
-        _walk(work, add)
-    except _Full:
-        pass
-    return {"query": query, "truncated": len(hits) > limit, "hits": hits[:limit]}
+    _walk(work, add, matcher)
+
+    order = list(SEARCH_FIELDS)
+    ranked = sorted(groups.items(), key=lambda pair: (not pair[1].names, order.index(pair[0])))
+    hits: list[dict[str, Any]] = []
+    summary: list[dict[str, Any]] = []
+    for kind, group in ranked:
+        shown = (group.names + group.rest)[:limit]
+        hits.extend(shown)
+        summary.append({"kind": kind, "count": len(shown), "more": group.total - len(shown)})
+    return {
+        "query": query,
+        "truncated": any(item["more"] > 0 for item in summary),
+        "hits": hits,
+        "groups": summary,
+    }
 
 
-def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
-    """按域序、域内格子次序把每一格交给 `add`（`SEARCH_FIELDS` 那张表的次序）。"""
+def _walk(work: Mapping[str, Any], add: Callable[..., None], matcher: _Matcher) -> None:
+    """按域序、域内格子次序把每一格交给 `add`（`SEARCH_FIELDS` 那张表的次序）。
+
+    名字那几格带 `name=True`（单子 FINDWRITE 第 1 节「设定卡、关系卡、时间点、故事线、笔记的标题或别名」）：比的时候两边不看空白，同一类里排在前面。
+    """
     volumes = {str(volume["id"]): volume for volume in work.get("volumes", [])}
 
     for chapter in work.get("chapters", []):
@@ -216,8 +333,8 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
 
     for concept in work.get("concepts", []):
         title = str(concept.get("title", ""))
-        add("concept", concept, title, "", "title", title)
-        add("concept", concept, title, "", "aliases", aliases(concept))
+        add("concept", concept, title, "", "title", title, name=True)
+        add("concept", concept, title, "", "aliases", aliases(concept), name=True)
         add_card_tail("concept", concept, title)
 
     for relation in work.get("relations", []):
@@ -227,8 +344,9 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
             f"{a.get('title', relation.get('aId', ''))}"
             f" ↔ {b.get('title', relation.get('bId', ''))}"
         )
+        add("relation", relation, title, "", "title", title, name=True)
         add("relation", relation, title, "", "value", str(relation.get("value", "")))
-        add("relation", relation, title, "", "aliases", aliases(relation))
+        add("relation", relation, title, "", "aliases", aliases(relation), name=True)
         add_card_tail("relation", relation, title)
 
     for material in work.get("materials", []):
@@ -247,7 +365,7 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
     for line in sorted(work.get("lines", []), key=lambda one: int(one.get("position", 0))):
         title = str(line.get("title", ""))
         for field in SEARCH_FIELDS["line"]:
-            add("line", line, title, "", field, str(line.get(field, "")))
+            add("line", line, title, "", field, str(line.get(field, "")), name=field == "title")
 
     # 时间轴按 `GET /work` 给的次序（父在前、同一层按 `position`，同 `point_ranks` 读的那一份）；`path` 是所在的文件夹一层层往下，同计划节点。
     time_nodes = {str(node["id"]): node for node in work.get("timeNodes", [])}
@@ -255,7 +373,7 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
         title = str(node.get("title", ""))
         path = _folder_path(time_nodes, node.get("parentId"), title)
         for field in SEARCH_FIELDS["timeNode"]:
-            add("timeNode", node, title, path, field, str(node.get(field, "")))
+            add("timeNode", node, title, path, field, str(node.get(field, "")), name=field == "title")
 
     # 守则、笔记的标题是正文第一行不空的那一行（同前端 `cardTemplates.ts` 的守则卡、`model.ts` 的 `noteTitle`）。命中了就一定有不空的字，
     # 用不着「新笔记」「第 N 条写作守则」那两个兜底。
@@ -267,7 +385,9 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
     for note in work.get("notes", []):
         body = str(note.get("body", ""))
         title = first_line(body)
-        add("note", note, title, _folder_path(folders, note.get("folderId"), title), "body", body)
+        # 笔记的名字是正文第一行：第一行对得上（不看空白）就算名字那一条，整张正文都按名字的比法数（笔记短，拷一份去空白不费事）。
+        named = matcher.find(title, True) is not None
+        add("note", note, title, _folder_path(folders, note.get("folderId"), title), "body", body, name=named)
 
 
 def _folder_path(folders: Mapping[str, Mapping[str, Any]], parent_id: Any, title: str) -> str:

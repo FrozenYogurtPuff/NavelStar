@@ -6,7 +6,6 @@ import {
   SEARCH_IDLE_HINT,
   SEARCH_PLACEHOLDER,
   SEARCH_STRANDED_NOTICE,
-  SEARCH_TRUNCATED_NOTICE,
   hitActionLabel,
   hitFieldLabel,
   hitKey,
@@ -14,6 +13,8 @@ import {
   hitMomentTitle,
   jumpToHit,
   searchFailureMessage,
+  searchGroups,
+  searchMoreNotice,
   searchNothingFoundMessage,
   type ShownHit,
 } from "./search";
@@ -189,8 +190,8 @@ function SearchPanel() {
         ) : (
           <SearchBody found={found?.result ?? null} stale={stale} onOpen={openHit} />
         )}
-        {/* 「点不过去」和「没全列」都摆在滚动区外面：一句在列表里面的话，作者滚
-            到别处就看不见了，而这两句说的都是整次搜索的事。 */}
+        {/* 「点不过去」摆在滚动区外面：一句在列表里面的话，作者滚到别处就看不见了，而这一句说的是整次搜索的事。~~「没全列」也在这里~~：
+            FINDWRITE 第 1 节起是每一类各说各的（「还有 N 条未列出」），说的是那一类，摆在那一类末尾。 */}
         {stranded && (
           <p
             role="status"
@@ -233,36 +234,34 @@ function SearchBody({
     return <Quiet>{searchNothingFoundMessage(results.query)}</Quiet>;
 
   return (
-    <>
-      <ul
-        aria-label="搜索结果"
-        aria-busy={stale || undefined}
-        data-search-stale={stale ? "" : undefined}
-        inert={stale}
-        className={`min-h-0 flex-1 overflow-y-auto px-2 py-2 transition-opacity ${stale ? "opacity-50" : ""}`}
-      >
-        {/* `hits` 照后端给的次序画。**这里没有 `sort`，也不许有**——见 `search.ts`
-            顶上那一段。 */}
-        {results.hits.map((hit) => (
-          <li key={hitKey(hit)}>
-            {/* 只有一处的时候不说「1 处」——那是噪音，作者要的是「哪一条里多」。 */}
-            <HitRow
-              hit={hit}
-              badge={hit.count > 1 ? `${hit.count} 处` : null}
-              onOpen={onOpen}
-            />
-          </li>
-        ))}
-      </ul>
-      {results.truncated && (
-        <p
-          role="status"
-          className="shrink-0 border-t border-(color:--c-e1d8ce) bg-(color:--c-f6f2ea) px-5 py-2.5 text-[12px] text-(color:--c-8d8277)"
-        >
-          {SEARCH_TRUNCATED_NOTICE}
-        </p>
-      )}
-    </>
+    <ul
+      aria-label="搜索结果"
+      aria-busy={stale || undefined}
+      data-search-stale={stale ? "" : undefined}
+      inert={stale}
+      className={`min-h-0 flex-1 overflow-y-auto px-2 py-2 transition-opacity ${stale ? "opacity-50" : ""}`}
+    >
+      {/* 按类分组画（单子 FINDWRITE 第 1 节）：一类一个标题、底下那几条、没列全就在末尾说还差几条。类的先后、一类里的先后都照后端给的
+          （`searchGroups` 照 `groups` 切）。**这里没有 `sort`，也不许有**——见 `search.ts` 顶上那一段。 */}
+      {searchGroups(results).map((group) => (
+        <li key={group.kind} data-search-group={group.kind}>
+          <h3 className="px-4 pt-2 pb-1 text-[11px] font-medium text-(color:--c-8d8278)">{group.label}</h3>
+          <ul aria-label={group.label}>
+            {group.hits.map((hit) => (
+              <li key={hitKey(hit)}>
+                {/* 只有一处的时候不说「1 处」——那是噪音，作者要的是「哪一条里多」。 */}
+                <HitRow hit={hit} badge={hit.count > 1 ? `${hit.count} 处` : null} onOpen={onOpen} />
+              </li>
+            ))}
+          </ul>
+          {group.more > 0 && (
+            <p data-search-more="" className="px-4 pt-0.5 pb-2 text-[12px] text-(color:--c-8d8277)">
+              {searchMoreNotice(group.more)}
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
