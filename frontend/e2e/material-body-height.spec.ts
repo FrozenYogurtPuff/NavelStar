@@ -48,10 +48,13 @@ async function scrollerFit(page: Page) {
     let scroller: HTMLElement | null = section.parentElement;
     while (scroller !== null && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
     if (scroller === null) throw new Error("找不到会滚的那一层");
+    // 卡的底量装内容的那一层（按内容排高）+ 卡的下内边距：`data-world-main` 本身被网格拉到页底，量它永远贴底，说不出两样话。
+    const inner = section.firstElementChild as HTMLElement;
+    const pad = Number.parseFloat(getComputedStyle(section).paddingBottom) || 0;
     return {
       clientHeight: scroller.clientHeight,
       scrollHeight: scroller.scrollHeight,
-      gap: scroller.getBoundingClientRect().bottom - section.getBoundingClientRect().bottom,
+      gap: scroller.getBoundingClientRect().bottom - (inner.getBoundingClientRect().bottom + pad),
     };
   });
 }

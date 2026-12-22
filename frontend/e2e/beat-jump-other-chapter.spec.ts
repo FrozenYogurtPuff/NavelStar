@@ -46,7 +46,9 @@ async function seed(world: World) {
   expect(put.ok, `PUT /chapters/c3/text → ${put.status} ${await put.clone().text()}`).toBe(true);
 }
 
-const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
+/** 开着第 3 章的那一份正文（左右两组时两边可能都是正文页）：认抬头写着「青绫纸」的那一组。 */
+const editor = (page: Page): Locator =>
+  page.locator("[data-tab-group]").filter({ has: page.getByRole("heading", { name: "青绫纸" }) }).getByRole("textbox", { name: "章节正文" });
 
 /** 那一段此刻在不在窗口里。 */
 const onScreen = (page: Page, word: string) =>

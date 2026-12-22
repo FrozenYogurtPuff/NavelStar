@@ -1530,8 +1530,11 @@ function DraftRecoveryNotice() {
  */
 /** 参考资料正文那一框最少多高（从前写死的 `h-64`）。 */
 const MATERIAL_BODY_FLOOR = 256;
-/** 正文框下面那一截量到哪：整块卡（`data-world-main` 那一格，含脚注、底边留白）的底。 */
-const materialBodyTail = (box: HTMLElement) => box.closest<HTMLElement>("[data-world-main]");
+/**
+ * 正文框下面那一截量到哪：整块卡里装内容的那一层（`data-world-main` 里头那个 `max-w-[760px]`，按内容排高、含脚注）的底，外面那一层的下内边距由
+ * `useFillRemainingHeight` 加。~~`data-world-main` 本身~~：它被外面的网格拉到页底，量它框永远长不高。
+ */
+const materialBodyTail = (box: HTMLElement) => box.closest<HTMLElement>("[data-world-main]")?.firstElementChild as HTMLElement | null ?? null;
 
 function MaterialCard({
   material,
