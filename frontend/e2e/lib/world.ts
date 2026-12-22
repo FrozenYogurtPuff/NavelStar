@@ -9,6 +9,7 @@ import { assertConfigHome } from "./guards";
 import { FRONTEND_DIR, REPO_ROOT } from "./paths";
 import { freePort } from "./ports";
 import { resolvePython } from "./python";
+import { builtWebDir, WEB_BUILDS, WEB_DEV, type WebBuild } from "./web";
 import { randomBytes } from "node:crypto";
 
 /**
@@ -416,8 +417,8 @@ export async function startSampleEchoWorld(): Promise<World> {
  * 需要真实既有结构的浏览器链从这里起步。默认的 `startWorld()` 仍然是一份空包：
  * 写入链 E2E 要从「给作品起名」开始，不能被这一类结构提议用例改掉起点。
  */
-export async function startSampleWorld(): Promise<World> {
-  return startSeededWorld(true, "plain");
+export async function startSampleWorld(options: { readonly web?: WebBuild } = {}): Promise<World> {
+  return startSeededWorld(true, "plain", options.web);
 }
 
 /**
@@ -500,7 +501,8 @@ export async function startOrganizerWorld(): Promise<World> {
 type BackendMode =
   | "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop" | "organizer" | "adopt-gate";
 
-async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
+/** `web`：页面发哪一份（`lib/web.ts` 的 `WEB_BUILDS`）；缺省是产品原样那一份。 */
+async function startSeededWorld(sample: boolean, mode: BackendMode, web: WebBuild = "default"): Promise<World> {
   await carryWriteHeaderOnApiRequests();
   const gated = mode === "gated";
   const stepped = mode === "carousel" || mode === "carousel4" || mode === "stop" || mode === "adopt-gate";
@@ -603,10 +605,10 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     await assertConfigHome(backendBase, path.join(configHome, "settings.json"));
   };
 
-  let vite: Child | null = null;
+  let front: Child | null = null;
   const dispose = async () => {
     live.delete(world);
-    if (vite !== null) await stop(vite);
+    if (front !== null) await stop(front);
     // 用例可能已经自己停过一次了。`stop()` 开头那一句（`exitCode` / `signalCode`
     // 有一个不是 null 就直接回）让这一次成为空操作——不报错，也没有第二个进程组
     // 可留。要是用例停完又起回来了，这里杀的就是新那一个，`backend` 指的一直是当
@@ -680,48 +682,10 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     // 所以这一句必须在任何一个页面存在之前跑完；它红了，这个世界就不该有浏览器。
     await assertConfigHome(backendBase, path.join(configHome, "settings.json"));
 
-    const vitePort = await freePort();
-    const baseURL = `http://127.0.0.1:${vitePort}`;
-    vite = trace(
-      spawn(
-        path.join(FRONTEND_DIR, "node_modules/.bin/vite"),
-        [
-          // 显式 `--host 127.0.0.1`：vite 缺省 `localhost` 在本机解析成 `::1`，
-          // 而这两个服务和 playwright 之间统一走 v4，省掉一整类「明明起来了却连不
-          // 上」。实测见 e2e/README.md。
-          "--host", "127.0.0.1",
-          "--port", String(vitePort),
-          // `vite.config.ts` 已经是 strictPort；再写一遍是为了把话说死：端口被别人
-          // 抢走时要当场失败，不许悄悄换一个然后让浏览器打开一个空白页。
-          "--strictPort",
-        ],
-        {
-          cwd: FRONTEND_DIR,
-          // `/api` 的反代目标从这里进去（`vite.config.ts` 读 `VITE_API_TARGET`）。
-          // 页面因此只看见一个源，和作者本机跑起来时是同一条路。
-          //
-          // `VITE_AGENTATION=off`：dev 下那条标注工具栏（`src/main.tsx`）一挂载就去敲
-          // `localhost:4747`，那不是这套世界的前后端，`no-outbound.spec.ts` 会把它记成外发。
-          // 只在这里关——作者本机默认照开，那是作者给页面留意见的工具；生产构建里它本来就被
-          // 摇掉，所以关掉之后这里看到的正是生产的样子。
-          //
-          // `NAVELSTAR_E2E_VITE_CACHE_DIR`：这个 worker 自己那一份依赖预构建缓存（`viteCacheDir`）。
-          //
-          // `NAVELSTAR_E2E_VITE_NO_WATCH`：这个 vite 不监视文件（`vite.config.ts` 的 `server.watch`）。测试不改源码，用不着；监视着反而会被外来的文件事件
-          // 推着中途热更新、整页重载、改到配置依赖就整个重启（11-17 @d10e9bc 整门槛 catalog-short-float / card-jump-history 两条就红在这上面，白掉一轮）。
-          env: {
-            ...env,
-            VITE_API_TARGET: backendBase,
-            VITE_AGENTATION: "off",
-            NAVELSTAR_E2E_VITE_CACHE_DIR: viteCacheDir(),
-            NAVELSTAR_E2E_VITE_NO_WATCH: "1",
-          },
-          detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      ),
-    );
-    await waitForHttp(baseURL, vite, "前端（vite）", 60_000);
+    const frontPort = await freePort();
+    const baseURL = `http://127.0.0.1:${frontPort}`;
+    front = WEB_DEV ? startVite(frontPort, backendBase, env, web) : startWebServer(frontPort, backendBase, env, web);
+    await waitForHttp(baseURL, front, WEB_DEV ? "前端（vite）" : "前端（打包好的页面）", 60_000);
 
     const ready: World = { ...world, baseURL, dispose };
     live.add(ready);
@@ -733,7 +697,75 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
 }
 
 /**
- * 这个 playwright worker 的 vite 依赖预构建缓存（`vite.config.ts` 的 `cacheDir` 读它）。
+ * 发页面的那个进程（单子 GATEFAST，`lib/web.ts`）：缺省是 `lib/webServer.ts`，发这一次开跑打好的那一份、`/api` 转给 `backendBase`。
+ *
+ * 和原来的 vite 一样是**独立进程、自己一个进程组**（`stop()` 整组杀），不在这个 worker 里：用例自己同步读盘、`node:sqlite` 等锁那几下堵的是
+ * worker 的事件循环，堵不到发页面、转 `/api` 这一路。停后端时它照旧活着（页面还在、`/api` 回 503），后端停住时请求在它这里等着。
+ */
+function startWebServer(port: number, backendBase: string, env: NodeJS.ProcessEnv, web: WebBuild): Child {
+  return trace(
+    spawn(
+      process.execPath,
+      [
+        // 这份是 .ts：Node 22 去掉类型就能跑（只用了能直接去掉的写法）。警告那一行不打，免得混进「它说过的话」。
+        "--experimental-strip-types",
+        "--disable-warning=ExperimentalWarning",
+        path.join(FRONTEND_DIR, "e2e/lib/webServer.ts"),
+        "--root", builtWebDir(web),
+        "--port", String(port),
+        "--api", backendBase,
+      ],
+      { cwd: FRONTEND_DIR, env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
+    ),
+  );
+}
+
+/** `NAVELSTAR_E2E_DEV=1`：照原来那样起 vite 开发服务器（查问题用）。打包时才写进去的那几个变量（`WEB_BUILDS`）在这里交给 vite 现读。 */
+function startVite(port: number, backendBase: string, env: NodeJS.ProcessEnv, web: WebBuild): Child {
+  return trace(
+    spawn(
+      path.join(FRONTEND_DIR, "node_modules/.bin/vite"),
+      [
+        // 显式 `--host 127.0.0.1`：vite 缺省 `localhost` 在本机解析成 `::1`，
+        // 而这两个服务和 playwright 之间统一走 v4，省掉一整类「明明起来了却连不
+        // 上」。实测见 e2e/README.md。
+        "--host", "127.0.0.1",
+        "--port", String(port),
+        // `vite.config.ts` 已经是 strictPort；再写一遍是为了把话说死：端口被别人
+        // 抢走时要当场失败，不许悄悄换一个然后让浏览器打开一个空白页。
+        "--strictPort",
+      ],
+      {
+        cwd: FRONTEND_DIR,
+        // `/api` 的反代目标从这里进去（`vite.config.ts` 读 `VITE_API_TARGET`）。
+        // 页面因此只看见一个源，和作者本机跑起来时是同一条路。
+        //
+        // `VITE_AGENTATION=off`：dev 下那条标注工具栏（`src/main.tsx`）一挂载就去敲
+        // `localhost:4747`，那不是这套世界的前后端，`no-outbound.spec.ts` 会把它记成外发。
+        // 只在这里关——作者本机默认照开，那是作者给页面留意见的工具；生产构建里它本来就被
+        // 摇掉，所以关掉之后这里看到的正是生产的样子。
+        //
+        // `NAVELSTAR_E2E_VITE_CACHE_DIR`：这个 worker 自己那一份依赖预构建缓存（`viteCacheDir`）。
+        //
+        // `NAVELSTAR_E2E_VITE_NO_WATCH`：这个 vite 不监视文件（`vite.config.ts` 的 `server.watch`）。测试不改源码，用不着；监视着反而会被外来的文件事件
+        // 推着中途热更新、整页重载、改到配置依赖就整个重启（11-17 @d10e9bc 整门槛 catalog-short-float / card-jump-history 两条就红在这上面，白掉一轮）。
+        env: {
+          ...env,
+          ...WEB_BUILDS[web],
+          VITE_API_TARGET: backendBase,
+          VITE_AGENTATION: "off",
+          NAVELSTAR_E2E_VITE_CACHE_DIR: viteCacheDir(),
+          NAVELSTAR_E2E_VITE_NO_WATCH: "1",
+        },
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    ),
+  );
+}
+
+/**
+ * 这个 playwright worker 的 vite 依赖预构建缓存（`vite.config.ts` 的 `cacheDir` 读它）。只在 `NAVELSTAR_E2E_DEV=1` 时用。
  *
  * **一个 worker 一份，按槽位（`TEST_PARALLEL_INDEX`）分**：几个 worker 并行时各起各的 vite，共用 `node_modules/.vite` 那一份会互相
  * 抢着重写——~~`workers: 1`~~ 当初就是为这个。同一个 worker 里的用例是一条接一条跑的，这一份同一时刻只有一个 vite 在用；下一条
