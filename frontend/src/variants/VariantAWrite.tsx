@@ -6943,10 +6943,13 @@ export function WriteSurface() {
   const peekMemory = usePageMemoryPeek();
   const tabFocused = useTabFocused();
   const focusHandoff = useFocusHandoff();
-  const [caretToRestore] = useState<{ from: number; to: number; focus?: boolean } | null>(() => {
+  const [caretToRestore] = useState<{ from: number; to: number; focus?: boolean; chapterId?: string } | null>(() => {
     if (!tabFocused) return null;
     const held = peekMemory("write:caret") as { chapterId: string; from: number; to: number } | undefined;
     if (held !== undefined && held.chapterId === chapter?.id) return { from: held.from, to: held.to };
+    // 重开书、刷新（FINDWRITE 第 3 节，`tabs/writeSpots.ts` 塞进来的那一格，带 `write:reopened-caret`）：这一页挂上那一刻会话还停在第一章，标签页那一层随后才摆到
+    // 这个标签那一章——带上是哪一章，正文那一格等摆到了再放。
+    if (held !== undefined && peekMemory("write:reopened-caret") === true) return { from: held.from, to: held.to, chapterId: held.chapterId };
     // 换章那一刻焦点在上一个标签的正文里（不经焦点换的那一下）：焦点跟过来，光标放在开头（~~同一个编辑器换了字，焦点本来就在~~：标签页里换章是另一页）。
     return focusHandoff() ? { from: 0, to: 0, focus: true } : null;
   });

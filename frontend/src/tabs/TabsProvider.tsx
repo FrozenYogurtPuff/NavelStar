@@ -63,6 +63,7 @@ import type { Work } from "../types";
 import { navForPlace, navOnSwitch, placeExists, placeOfNav } from "./tabPlaces";
 import { threadTitleNow, useThreadTitlesVersion } from "../agent/threadTitles";
 import type { OpenCopy } from "./OpenCopiesMenu";
+import { collectWriteSpots, loadWriteSpots, saveWriteSpots, seedWriteSpot } from "./writeSpots";
 
 /**
  * 标签页那一层（作者 11-15 批：「所有页面现在都存放管理在标签页容器中」，单子 order-tabs 第 1 节；模型在 `tabModel.ts`）。
@@ -229,11 +230,14 @@ export function useOptionalTabs(): TabsApi | null {
 
 const STORAGE_PREFIX = TABS_STORAGE_PREFIX;
 const SAVE_DELAY = 400;
+/** 正文标签停在哪（`writeSpots.ts`）：滚动 / 挪光标停多久写一次本机。 */
+const SPOT_DELAY = 800;
 /**
  * 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。`collab:draft`：那个协作标签那一枚还没建的新对话 id（`CollabDock` 的 `DRAFT_KEY`）——协作格开出来的
  * 新标签接这个标签的记忆（`collabFor` 的 `commitFrom`），这一格接过去，两个标签拿着同一枚：先发的那个建起来，后发的那一句进了别人那一条。
  */
-const PER_ITEM_KEYS = new Set(["write:caret", "write:overview", "collab:draft"]);
+// `write:reopened-caret`：重开书塞回来的光标那一格的记号（FINDWRITE 第 3 节，`writeSpots.ts`），跟着 `write:caret` 走。
+const PER_ITEM_KEYS = new Set(["write:caret", "write:reopened-caret", "write:overview", "collab:draft"]);
 /** 一个动作的那几格（章树上刚建的那一章、它的改名框）：接过去以后原来那个标签里清掉，不然切回去又冒出来（`inheritMemory`）。 */
 const MOVED_KEYS = new Set(["write:renaming", "write:chapter-draft", "write:just-created"]);
 
@@ -476,6 +480,23 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   /** 每个标签那一份导航快照（只在这一回里；不存盘，见 `Stored` 头上）。 */
   const navRef = useRef(new Map<string, NavPoint>());
   const memoryRef = useRef(new Map<string, PageMemory>());
+  /*
+    重开书回到上次写的地方（单子 FINDWRITE 第 3 节，`writeSpots.ts`）：标签记录读回来的那几个正文标签，先把本机记下的滚动 / 光标塞进各自的页记忆，挂上时照切标签那一套
+    摆回去。只在读回标签记录那一次塞（新书、没记录时没有可接的标签 id）。
+  */
+  const spotsRef = useRef<{ loaded: ReturnType<typeof loadWriteSpots>; last: string | null }>({ loaded: {}, last: null });
+  useState(() => {
+    if (!initial.fromRecord) return null;
+    const loaded = loadWriteSpots(work.packageName);
+    spotsRef.current = { loaded, last: JSON.stringify(loaded) };
+    for (const tab of [...initial.tabs.left.tabs, ...initial.tabs.right.tabs, ...floatingOf(initial.tabs)]) {
+      if (loaded[tab.id] === undefined) continue;
+      const memory = createPageMemory();
+      seedWriteSpot(tab, loaded[tab.id], memory);
+      memoryRef.current.set(tab.id, memory);
+    }
+    return null;
+  });
   /** 上一拍会话那一份导航认成的地方（`placeKey`）：变了才算「去了别处」。 */
   const lastPlaceRef = useRef<string | null>(null);
   /**
@@ -546,6 +567,39 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       flush();
     };
   }, [saveNow]);
+
+  /*
+    正文标签停在哪（FINDWRITE 第 3 节，`writeSpots.ts`）：滚动、挪光标以后停 `SPOT_DELAY` 写一次（页记忆那一格每滚一下都在变，不每一下都写）；关页面、刷新、这一层卸掉当场写。
+    只写本机浏览器，和上一次写的一样就不写。
+  */
+  const packageRef = useRef(work.packageName);
+  packageRef.current = work.packageName;
+  useEffect(() => {
+    let timer: number | null = null;
+    const saveSpots = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      const now = stateRef.current;
+      const tabs = [...now.left.tabs, ...now.right.tabs, ...floatingOf(now)];
+      const spots = collectWriteSpots(tabs, memoryRef.current, spotsRef.current.loaded);
+      spotsRef.current.last = saveWriteSpots(packageRef.current, spots, spotsRef.current.last);
+    };
+    const later = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(saveSpots, SPOT_DELAY);
+    };
+    document.addEventListener("scroll", later, true);
+    document.addEventListener("selectionchange", later);
+    window.addEventListener("pagehide", saveSpots);
+    window.addEventListener("beforeunload", saveSpots);
+    return () => {
+      document.removeEventListener("scroll", later, true);
+      document.removeEventListener("selectionchange", later);
+      window.removeEventListener("pagehide", saveSpots);
+      window.removeEventListener("beforeunload", saveSpots);
+      saveSpots();
+    };
+  }, []);
 
   const navOfTab = useCallback((tab: Tab): NavPoint => navRef.current.get(tab.id) ?? navForPlace(sessionRef.current.captureNav({ scroll: false }), tab), []);
   const navOfTabRef = useRef(navOfTab);

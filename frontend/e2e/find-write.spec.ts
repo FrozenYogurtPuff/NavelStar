@@ -11,6 +11,7 @@ import { railItem } from "./lib/nav";
  * 1. 搜人名「沈砚」：设定卡排最前，按类分组、标类名；章那一类排在后面。卡名中间夹空格也对得上（搜「沈 砚」一样找到那张卡）。拍图。
  * 2. 点正文命中：到那一章、滚到中的那一句（三百段的章，第 250 段），那几个字亮一下，光标在那几个字后面（接着打字就落在那里）。拍图。
  *    守则、时间点的命中落到那一条 / 那一格：亮一下、光标在中的字后面。
+ * 3. 刷新以后回到上次写的地方：还是那一章、滚到那里、光标在那里（接着打字落在原处）。
  *
  * 不拦网络：开页之前用真的写入端点写长章、建守则、写时间点的说明。截图放 `.tmp/find-write/`（交活时拷进 worker-out/findwrite/shots/），1440×900。
  */
@@ -149,4 +150,40 @@ test("守则、时间点的命中落到那一条 / 那一格：亮一下，光�
   await expect(described).toBeFocused();
   const end = "北衙抄档那一年，灯芯草".length;
   expect(await described.evaluate((box: HTMLTextAreaElement) => [box.selectionStart, box.selectionEnd])).toEqual([end, end]);
+});
+
+test("刷新以后回到上次写的地方：还是那一章、滚到那里、光标在那里", async ({ page }) => {
+  await seedLongChapter(page);
+  await page.goto(world.baseURL);
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("南市", { exact: true }).first().click();
+  await expect(editor(page)).toContainText("第300段");
+  // 光标放到第 200 段那一句里、把它滚到眼前（作者正写到这里）。
+  const target = "第200段，";
+  await editor(page).evaluate((root, target) => {
+    (root as HTMLElement).focus();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const at = (node.textContent ?? "").indexOf(target);
+      if (at < 0) continue;
+      getSelection()!.collapse(node, at + target.length);
+      node.parentElement?.scrollIntoView({ block: "center" });
+      return;
+    }
+    throw new Error("没有第 200 段");
+  }, target);
+  const before = await caretOffset(page);
+  const scroller = page.locator('[data-page-scroll^="write:manuscript:"]');
+  const top = await scroller.evaluate((element) => element.scrollTop);
+  expect(top).toBeGreaterThan(1000);
+  // 停一下：本机那一格停 800ms 写一次（刷新那一下也会当场写，这里不靠它）。
+  await page.waitForTimeout(1_200);
+
+  await page.reload();
+  await expect(editor(page)).toContainText("第300段");
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(top - 2);
+  expect(Math.abs((await scroller.evaluate((element) => element.scrollTop)) - top)).toBeLessThanOrEqual(2);
+  await expect.poll(() => caretOffset(page)).toEqual(before);
+  await page.keyboard.insertText("☆");
+  await expect(editor(page)).toContainText("第200段，☆巡夜司");
 });

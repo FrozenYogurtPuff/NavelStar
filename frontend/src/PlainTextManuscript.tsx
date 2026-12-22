@@ -843,7 +843,11 @@ type PlainTextManuscriptProps = {
    * 记忆摆，`data-page-scroll`）。Chrome 把选区放进可编辑的那一格时会顺手把焦点给它——所以只给刚操作的那一组当前那个标签递（`VariantAWrite` 认
    * `useTabFocused`），另一组那一页挂上时不抢焦点。
    */
-  restoreCaret?: { from: number; to: number; focus?: boolean } | null;
+  /**
+   * `chapterId`：等到这一章才摆（重开书那一下，FINDWRITE 第 3 节：会话开书先停在第一章、标签页那一层随后才摆到这个标签那一章，挂上那一刻还不是它）。
+   * 不给是挂上那一刻就摆（原来那样）。
+   */
+  restoreCaret?: { from: number; to: number; focus?: boolean; chapterId?: string } | null;
   beatBands?: readonly ManuscriptBeatBand[];
   /**
    * live 正画着的那一条提议在**这一章**正文上的候选范围（`liveBandsOf`，红绿口径同树上）。
@@ -2099,10 +2103,11 @@ export function PlainTextManuscript({
    * 放进正文时，选区浮层可能还画着（作者先点了协作栏）；查找那几下把正文里的原生选区撤掉时，浮层要当场接上。等 `selectionchange` 来再记会
    * 晚一帧：两层叠一帧，或者一帧什么都没有（e2e 逐帧量到过两层叠的那一帧）。layout effect 里的更新在这一帧画之前就做完。
    */
-  // 挂上那一刻摆回光标（`restoreCaret`，只一次；章换了不再摆——那是另一个标签的事）。
+  // 挂上那一刻摆回光标（`restoreCaret`，只一次；章换了不再摆——那是另一个标签的事）。带 `chapterId` 的等到那一章再摆（重开书，见 `restoreCaret`）。
   const caretToRestore = useRef(restoreCaret);
   useLayoutEffect(() => {
     const wanted = caretToRestore.current;
+    if (wanted !== null && wanted.chapterId !== undefined && wanted.chapterId !== chapterKey) return;
     caretToRestore.current = null;
     const editor = editorRef.current;
     const nativeSelection = window.getSelection();
@@ -2120,7 +2125,7 @@ export function PlainTextManuscript({
     nativeSelection.addRange(range);
     // 放选区不该挪滚动（滚到哪由这个标签的记忆摆）：浏览器顺手滚了就滚回来。
     if (scroll !== null && scroll.scrollTop !== top) scroll.scrollTop = top;
-  }, []);
+  }, [chapterKey]);
 
   useLayoutEffect(() => {
     if (reveal === null || handledRevealRef.current === reveal.requestId) {
