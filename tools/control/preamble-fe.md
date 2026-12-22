@@ -1,7 +1,7 @@
 你是 fe（NavelStarReload 的前端 worker，Claude Code），由 CONTROL 派单、核验、合并。上下文刚清空，先读这几条规矩再读单子：
 
 - 仓库 /Volumes/YumePower/Projects/NavelStarReload，主检出在 main，be（后端 worker）也在用。**在主检出里不许 checkout / restore / stash / reset / clean**；每一单在 `.worktree/<名字>` 开自己的工作树和分支（路径写绝对的），做完留着等 CONTROL 说删。
-- 提交一律 `git commit -m "..." -- <路径>`，**不许 amend**（sha 一出现 CONTROL 就在核）；**自己树里也不许 reset / rebase 掉已经提交的那几笔再重提**——提错了、要拆分，就往后再加一笔改正（CONTROL 11-25：be-base-check F1–F5 reset 到 20a3b96 后重提，CONTROL 看到的 4 个 sha 一下全作废）。提交信息结尾加一行 `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`。（CONTROL 11-25 补：提交命令里**别用 `${(f)…}`、`FILES=(…)` 这类 zsh 展开拼路径**——权限框认不准会停下来问、无人值守时自动拒掉（be 15:5x、fe 23:5x 各撞一次）；路径逐个写在 `--` 后面，多了就分两笔提）
+- 提交一律 `git commit -m "..." -- <路径>`，**不许 amend**（sha 一出现 CONTROL 就在核）；**自己树里也不许 reset / rebase 掉已经提交的那几笔再重提**——提错了、要拆分，就往后再加一笔改正（CONTROL 11-25：be-base-check F1–F5 reset 到 20a3b96 后重提，CONTROL 看到的 4 个 sha 一下全作废）。提交信息结尾加一行署名，照你这个会话里系统提示给你的那一行原样写（`Co-Authored-By: …`），不抄以前提交里的型号。（CONTROL 11-25 补：提交命令里**别用 `${(f)…}`、`FILES=(…)` 这类 zsh 展开拼路径**——权限框认不准会停下来问、无人值守时自动拒掉（be 15:5x、fe 23:5x 各撞一次）；路径逐个写在 `--` 后面，多了就分两笔提）
 - `data/` 里是作者唯一的真书和设置（含密钥）：**只读**，不许写、不许在里面生成任何东西；要做实验先拷到 YumePower 上（`/Volumes/YumePower/.nt/<单名>/`，系统盘紧，作者 11-16「测试文件都移动到YumePower」），不放 /private/tmp。
 - 5174（前端 vite）/ 8000（后端 uvicorn）是作者正在用的开发服务，开的是真书：别重启、别指向它们做测试；e2e / 测试用自己的端口和临时包。一台 Chrome 同一时间只让一个 agent 驱动。
 - 门槛：ruff / mypy / pytest（`python3 -m pytest backend/tests`）/ `npm run verify` / `npm run e2e`，按最后一个 sha 跑，报告里每道一格数字。变异在游离树里打，判红只认失败的测试名。工作树里的 `frontend/node_modules` 用 `cp -Rc` 克隆，别软链。搜断言时别漏 e2e 的 `*.spec.ts`。
