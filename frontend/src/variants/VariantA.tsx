@@ -4,7 +4,7 @@ import { SidebarToggle } from "../tabs/SidebarToggle";
 import { TabsShell } from "../tabs/TabsWorkbench";
 import type { Tab } from "../tabs/tabModel";
 import { PageMemoryProvider, usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { createPortal } from "react-dom";
 import {
@@ -45,6 +45,7 @@ import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveNa
 import { LiveMarkdownDiff, MarkdownTextField } from "./MarkdownField";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
+import { useFillRemainingHeight } from "./fillRemaining";
 import { OneLineTitle } from "./OneLineTitle";
 import { USE_WHEN_HINT } from "../contextList";
 import { ProposedCard } from "./ProposedCard";
@@ -1526,6 +1527,11 @@ function DraftRecoveryNotice() {
  * before this, the body was a `defaultValue` with no `onChange`, so the
  * author could type into it and lose the lot on the next reload.
  */
+/** 参考资料正文那一框最少多高（从前写死的 `h-64`）。 */
+const MATERIAL_BODY_FLOOR = 256;
+/** 正文框下面那一截量到哪：整块卡（`data-world-main` 那一格，含脚注、底边留白）的底。 */
+const materialBodyTail = (box: HTMLElement) => box.closest<HTMLElement>("[data-world-main]");
+
 function MaterialCard({
   material,
   documentMode,
@@ -1558,6 +1564,12 @@ function MaterialCard({
   const liveTitle = liveOf("title");
   const liveUseWhen = liveOf("useWhen");
   const liveBody = liveOf("body");
+  /**
+   * 正文那一框占满这一页剩下的高度、最少 256（通读清单 12-22 第 16 条，单子 UIPOLISH 3；~~三处写死 `h-64`~~）。普通文字、Markdown 画出来那一块、
+   * live 里红删绿增三种样子读同一个数（`--material-body-h`），切换时不跳。窗口矮时照 256、整页滚。
+   */
+  const bodyBox = useRef<HTMLDivElement>(null);
+  const bodyHeight = useFillRemainingHeight(bodyBox, MATERIAL_BODY_FLOOR, materialBodyTail);
 
   /*
     **版式走 `MaterialCardLayout`，这里只往槽里塞输入框**（2026-09-20 改）。
@@ -1651,12 +1663,13 @@ function MaterialCard({
               <FullscreenIcon mode="expand" />
             </button>
           </div>
+          <div ref={bodyBox} data-material-body-box="" style={{ "--material-body-h": `${bodyHeight}px` } as CSSProperties}>
           {liveBody !== null ? (
             /* 同一个框的样子（高、边、字号行距），里面换成红删绿增；长了在框里滚，同那个文本框。 */
             <LiveHit className="block w-full" faint={liveBody.faint}>
               <div
                 data-live-material-body=""
-                className="h-64 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
+                className="h-(--material-body-h) w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
               >
                 {/* 两边都是 Markdown 按块比，不然照旧逐字（MDFIELDS，`LiveMarkdownDiff`）。 */}
                 <LiveMarkdownDiff before={liveBody.before} after={liveBody.after} label="参考资料正文" />
@@ -1668,7 +1681,7 @@ function MaterialCard({
             text={material.body}
             label="参考资料正文"
             editable={!locked}
-            boxClassName="h-64 w-full rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 pr-16 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
+            boxClassName="h-(--material-body-h) w-full rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 pr-16 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
             renderEditor={({ autoFocus, onLeave }) => (
               <textarea
                 aria-label="参考资料正文"
@@ -1683,11 +1696,12 @@ function MaterialCard({
                   commit();
                   onLeave();
                 }}
-                className="h-64 w-full resize-none rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
+                className="block h-(--material-body-h) w-full resize-none rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
               />
             )}
           />
           )}
+          </div>
         </div>
       }
       footnote="参考资料参与检索与阅读，不会自动变成设定或故事事实。"
