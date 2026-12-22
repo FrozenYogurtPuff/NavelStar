@@ -24,17 +24,25 @@ _LOCK = threading.Lock()
 _PENDING: dict[str, threading.Thread] = {}
 
 
-def _latest_at(package: str | Path) -> float | None:
+def _latest_at(package: str | Path, now: float | None = None) -> float | None:
+    """上一份存档的时间。**晚于现在的不算**（BACKUP2 第 6 条）：时钟快过一次、在「将来」存过一份，~~拿它算间隔~~就一直停到那一天；
+    那几份照旧留着（清理规则管它们），只是不拿来算。读不出来的那一行跳过。"""
     from .history import _index
 
+    now = clock() if now is None else now
     conn = _index(package)
     try:
-        row = conn.execute("SELECT MAX(created_at) FROM version").fetchone()
+        rows = conn.execute("SELECT created_at FROM version ORDER BY created_at DESC").fetchall()
     finally:
         conn.close()
-    if row is None or row[0] is None:
-        return None
-    return datetime.fromisoformat(str(row[0])).timestamp()
+    for row in rows:
+        try:
+            moment = datetime.fromisoformat(str(row[0])).timestamp()
+        except (TypeError, ValueError):
+            continue
+        if moment <= now:
+            return moment
+    return None
 
 
 def after_write(package: str | Path) -> None:
@@ -49,7 +57,7 @@ def after_write(package: str | Path) -> None:
         latest = _latest_at(package)
     except (OSError, sqlite3.DatabaseError, ValueError):
         return
-    if latest is not None and clock() - latest < AUTOSAVE_INTERVAL_SECONDS:
+    if latest is not None and clock() - latest < AUTOSAVE_INTERVAL_SECONDS:  # `latest` 不晚于现在（`_latest_at`）
         return
     with _LOCK:
         if key in _PENDING:

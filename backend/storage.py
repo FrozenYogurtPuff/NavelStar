@@ -454,8 +454,14 @@ def _migration_3(conn: sqlite3.Connection) -> None:
 
 
 def _migration_2(conn: sqlite3.Connection) -> None:
-    conn.executescript(
-        """
+    # 一句一句执行，不用 `executescript`：那会先把升级的事务提交掉（`_migrate`，BACKUP2 第 6 条）。
+    for statement in _MIGRATION_2_STATEMENTS:
+        conn.execute(statement)
+
+
+_MIGRATION_2_STATEMENTS = tuple(
+    statement.strip()
+    for statement in """
         CREATE TABLE IF NOT EXISTS concept (
           id TEXT PRIMARY KEY,
           title TEXT NOT NULL,
@@ -490,8 +496,9 @@ def _migration_2(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS ix_relation_exists_until ON relation(exists_until);
         INSERT OR IGNORE INTO schema_migration(version, applied_at)
           VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
-        """
-    )
+        """.split(";")
+    if statement.strip()
+)
 
 
 MIGRATIONS: dict[int, Migration] = {
@@ -682,19 +689,44 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "package is incomplete: work.sqlite3 has no work record. "
             "It was probably interrupted while being created."
         )
-    version = int(current[0])
+    version = _checked_version(int(current[0]))
+    if version == CURRENT_SCHEMA_VERSION:
+        return
+    # 升表结构（BACKUP2 第 6 条）：~~每一步 `with conn:` 包着~~——Python 的 sqlite3 不替建表、改表那几句开事务，`ALTER TABLE` 当场就提交了，
+    # 断在它和后面的 `UPDATE` 之间（盘满、进程被杀）就留下改了一半的表和错的值；两个进程同时打开一本旧书，都读到旧版本号、都去加同一列，
+    # 后一个报 `duplicate column`。现在先拿写锁（`BEGIN IMMEDIATE`，排队等别的写完），在锁里重读版本号（别人已经升完就什么都不做），
+    # 整个升级在这一个事务里：要么全成、要么全退。表结构版本不变。迁移里不许用 `executescript`（它会先把事务提交掉）。
+    # 排在别人的升级后面等，等的上限放宽到 `MIGRATION_BUSY_TIMEOUT_MS`（一本书一辈子升几次，不能因为别处正升着就报「书打不开」）；升完放回。
+    conn.execute(f"PRAGMA busy_timeout={MIGRATION_BUSY_TIMEOUT_MS}")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={int(WRITE_BUSY_TIMEOUT_SECONDS * 1000)}")
+    try:
+        locked = conn.execute("SELECT schema_version FROM work WHERE id=1").fetchone()
+        version = _checked_version(int(locked[0]))
+        for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
+            migration = MIGRATIONS.get(target)
+            if migration is None:
+                raise PackageError(f"missing migration for schema version {target}")
+            migration(conn)
+            conn.execute("UPDATE work SET schema_version=? WHERE id=1", (target,))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+MIGRATION_BUSY_TIMEOUT_MS = 60_000
+
+
+def _checked_version(version: int) -> int:
     if version > CURRENT_SCHEMA_VERSION:
         raise FutureSchemaError(
             f"package schema version {version} is newer than supported "
             f"version {CURRENT_SCHEMA_VERSION}"
         )
-    for target in range(version + 1, CURRENT_SCHEMA_VERSION + 1):
-        migration = MIGRATIONS.get(target)
-        if migration is None:
-            raise PackageError(f"missing migration for schema version {target}")
-        with conn:
-            migration(conn)
-            conn.execute("UPDATE work SET schema_version=? WHERE id=1", (target,))
+    return version
 
 
 def migrate_connection(conn: sqlite3.Connection) -> None:
