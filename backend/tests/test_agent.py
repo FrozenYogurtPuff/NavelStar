@@ -3128,7 +3128,9 @@ def test_chapter_recap_marks_missing_or_stale_without_generating(seeded: Path, m
     # ~~monkeypatch generate_chapter_summary → forbidden，断言一次都没调~~：现写摘要的那一个第 1b 步整个拿掉了，前情提要想生成也没东西可调。
     recap = agent_module._chapter_recap(work, str(seeded), current["id"])
     assert recap is not None
-    assert "这一章还没有摘要" in recap
+    # 前面一章摘要都没有：合成一句（AITRUST 第 6 条），~~每一章各写一句「这一章还没有摘要」~~。变异点：照旧一章一句。
+    index = [row["id"] for row in work["chapters"]].index(current["id"])
+    assert recap == f"前情提要：前面 {index} 章都还没有摘要。"
     assert "过期摘要不应出现" not in recap
     assert "章纲替代不应出现" not in recap
 

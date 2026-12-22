@@ -51,10 +51,19 @@ function schedulePoll(threadId: string): void {
   );
 }
 
-/** 读一次这条对话现在多长。后端在压就接着每秒读，直到它停。读不回来照旧留着上一份（404：这一条还没建，记成 `null`）。 */
-export function refreshThreadLength(threadId: string): Promise<ThreadLength | null> {
+/**
+ * 读一次这条对话现在多长。后端在压就接着每秒读，直到它停。读不回来照旧留着上一份（404：这一条还没建，记成 `null`）。
+ *
+ * `fresh`（点了「压缩」/「撤回压缩」之后那一次，AITRUST 第 6 条）：正在读的那一次是点之前发的，~~直接复用它~~——它回的是点之前的样子（不在压），
+ * 于是不轮询、界面停在旧状态。等它回来再另读一次。
+ */
+export function refreshThreadLength(threadId: string, options: { readonly fresh?: boolean } = {}): Promise<ThreadLength | null> {
   const running = inFlight.get(threadId);
-  if (running !== undefined) return running;
+  if (running !== undefined) {
+    if (!options.fresh) return running;
+    const again = () => refreshThreadLength(threadId, options);
+    return running.then(again, again);
+  }
   const reading = fetchThreadLength(threadId)
     .then((answered) => {
       if (answered.ok) {
@@ -145,7 +154,7 @@ export async function compressThread(threadId: string): Promise<void> {
   patch(threadId, { pending: "compress", error: null, clickedAt: new Date().toISOString() });
   const answered = await startCompress(threadId);
   patch(threadId, { pending: null, error: answered.ok ? null : `压缩失败：${answered.failure.detail}` });
-  await refreshThreadLength(threadId);
+  await refreshThreadLength(threadId, { fresh: true });
 }
 
 /** 点「撤回压缩」：下一轮又整段发。 */
@@ -154,7 +163,7 @@ export async function undoThreadCompress(threadId: string): Promise<void> {
   patch(threadId, { pending: "undo", error: null });
   const answered = await undoCompress(threadId);
   patch(threadId, { pending: null, error: answered.ok ? null : `撤回压缩失败：${answered.failure.detail}` });
-  await refreshThreadLength(threadId);
+  await refreshThreadLength(threadId, { fresh: true });
 }
 
 /** 这一条的那一份（`null` = 还没有对话可读，回空的那一份）。 */

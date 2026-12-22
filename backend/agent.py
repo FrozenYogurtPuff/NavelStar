@@ -1087,17 +1087,40 @@ async def _decide_all(deps: AgentDeps, given: list[DecisionArg], args: dict[str,
 # （第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节），`semantic_search.py`、`vector_index.py` 整个删了。
 
 
+def _draft_of_item(ctx: RunContext[AgentDeps], item_id: str) -> str | dict[str, Any]:
+    """`check_draft` 给了提议编号（AITRUST 第 6 条）：取这条对话里那一条提议写的正文；取不到回 `{found: false, reason}`。"""
+    from .change_set import get_item_in_thread
+
+    found = get_item_in_thread(ctx.deps.package, item_id)
+    if found is None or found[1] != ctx.deps.thread_id:
+        return {"found": False, "reason": f"这条对话里没有提议「{item_id}」。"}
+    text = (found[0].get("payload") or {}).get("text")
+    if not isinstance(text, str) or not text.strip():
+        return {"found": False, "reason": f"提议「{item_id}」没有正文可查（不是写正文的那几类）。"}
+    return text
+
+
 def check_draft_tool(
     ctx: RunContext[AgentDeps],
     chapter_id: Annotated[str, Field(description="草稿要放进的那一章的 id。")],
-    draft_text: Annotated[str, Field(description="要检查的草稿全文。")],
+    draft_text: Annotated[str | None, Field(description="要检查的草稿全文。要查的是已经记进提议列表的那一段，改填 item_id，不用再抄一遍。")] = None,
     at: Annotated[str | None, Field(description='按哪一刻查出场：时间点 id、"now" 或 "origin"；不填按这一章挂的时间点，章没挂时间点时按此刻。')] = None,
     card_ids: Annotated[list[str] | None, Field(description="只查这几张概念卡（id 列表）；不填查全部。")] = None,
+    item_id: Annotated[str | None, Field(description="要查提议列表里的那一条正文（插入、改写、新章）：填它的 id，后端自己取字，不用填 draft_text。")] = None,
 ) -> dict[str, Any]:
     """检查一段草稿：有没有写到这一刻还没出场或已经退场的人和物。只读，不改作品；作者要求检查草稿时用。"""
+    args = {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids, "item_id": item_id}
+    # 给提议编号（AITRUST 第 6 条，~~只收全文~~：要 AI 把整段草稿再抄一遍）：后端从提议里取字。原来传全文的照旧收。
+    if item_id:
+        picked = _draft_of_item(ctx, item_id)
+        if isinstance(picked, dict):
+            return ctx.deps.call("check_draft", args, picked)
+        draft_text = picked
+    if draft_text is None:
+        return ctx.deps.call("check_draft", args, {"found": False, "reason": "draft_text 和 item_id 至少填一个。"})
     result = _no_chapters(ctx, "check", chapter_id) or check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id,
                                                                   package=ctx.deps.package)
-    return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
+    return ctx.deps.call("check_draft", args, result)
 
 
 def read_writing_rules_tool(
@@ -3751,6 +3774,8 @@ def _current_payload_text(payload: dict[str, Any]) -> str | None:
 # About 1,500 Chinese characters fits roughly seven or eight short chapter summaries
 # while leaving the model room for the current request and its answer.
 CHAPTER_RECAP_BUDGET = 1500
+# 前面一章摘要都没有时，前情提要只这一句（AITRUST 第 6 条）。
+NO_RECAP = "前面 {count} 章都还没有摘要。"
 
 
 def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) -> str | None:
@@ -3769,9 +3794,11 @@ def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) 
     selected: list[str] = []
     used = len("前情提要：")
     summary = summary_reader(package)
+    found = 0
     for chapter in reversed(chapters[:current_index]):
-        text = summary(chapter) or NO_SUMMARY
-        line = f"{chapter.get('title') or '未命名章节'}：{text}"
+        got = summary(chapter)
+        found += got is not None
+        line = f"{chapter.get('title') or '未命名章节'}：{got or NO_SUMMARY}"
         extra = len(line) + (1 if selected else 0)
         if selected and used + extra > CHAPTER_RECAP_BUDGET:
             break
@@ -3779,6 +3806,9 @@ def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) 
         used += extra
     if not selected:
         return None
+    if not found:
+        # 前面一章摘要都没有（AITRUST 第 6 条）：~~每一章各写一句「这一章还没有摘要」~~，合成一句。有的有、有的没有照旧一章一行。
+        return f"前情提要：{NO_RECAP.format(count=current_index)}"
     selected.reverse()
     return "前情提要：\n" + "\n".join(selected)
 
