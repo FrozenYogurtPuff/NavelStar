@@ -1046,7 +1046,7 @@ describe("锁", () => {
     const before = session().planWork.chapters.find((one) => one.id === "c3")?.beats.length;
     vi.mocked(globalThis.fetch).mockClear();
 
-    const field = within(structure()).getByRole("textbox", { name: "添加节奏" });
+    const field = within(structure()).getByRole("textbox", { name: "添加节拍" });
     fireEvent.change(field, { target: { value: "偷偷加一拍" } });
     fireEvent.keyDown(field, { key: "Enter" });
     await settleWrites();

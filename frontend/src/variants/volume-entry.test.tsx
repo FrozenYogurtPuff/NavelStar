@@ -501,9 +501,9 @@ describe("每卷末尾那一行「＋ 添加章」：点一下就建「未命名
     expect(tail?.className.split(" ")).toEqual(expect.arrayContaining(["pointer-events-none", "opacity-35"]));
   });
 
-  it("和节奏那一行还是同一种虚线框；「添加章」那三个字和「添加节奏」占位字同一个颜色（默认主题对比度单：一起换成 8d8277）", () => {
+  it("和节奏那一行还是同一种虚线框；「添加章」那三个字和「添加节拍」占位字同一个颜色（默认主题对比度单：一起换成 8d8277）", () => {
     openWrite();
-    const beatField = within(structure()).getByRole("textbox", { name: "添加节奏" });
+    const beatField = within(structure()).getByRole("textbox", { name: "添加节拍" });
 
     const frame = beatField.parentElement?.className.split(" ") ?? [];
     expect(frame.length).toBeGreaterThan(0);

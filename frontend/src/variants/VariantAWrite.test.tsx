@@ -431,10 +431,10 @@ describe("字数 · 没有字数就不出现那一格", () => {
    * 标题里原来写的是「一颗淡的 ✓」，淡色那一半作废那天就已经不对了；这一条也不断
    * 「藏着」（那是下一族的事），所以标题只说它断了的那两件。
    */
-  it("「确认添加节奏」空着的时候印的是 ✓，不是一根「—」，而且按不下去", () => {
+  it("「确认添加节拍」空着的时候印的是 ✓，不是一根「—」，而且按不下去", () => {
     openWrite();
 
-    const confirm = screen.getByRole("button", { name: "确认添加节奏" });
+    const confirm = screen.getByRole("button", { name: "确认添加节拍" });
     expect(confirm).toBeDisabled();
     expect(confirm.textContent).not.toContain("—");
     expect(confirm.textContent).toContain("✓");
@@ -464,7 +464,7 @@ describe("章那一行的 ▼：点一下收起节拍，再点展开", () => {
   };
   const beatControls = () =>
     within(structure()).queryAllByRole("button", { name: /^更改节拍「/ });
-  const addBeatField = () => within(structure()).queryByRole("textbox", { name: "添加节奏" });
+  const addBeatField = () => within(structure()).queryByRole("textbox", { name: "添加节拍" });
 
   it("点当前章那一行：节拍收起、▼ 变 ►；再点一下回来——章一直是这一章", () => {
     openWrite();
@@ -542,11 +542,11 @@ describe("章那一行的 ▼：点一下收起节拍，再点展开", () => {
  * 字的时候它不在 Tab 序里，可那时它本来就按不下去。输入框里那一下回车照旧是最短的那
  * 条路——它断了，作者每加一拍都得伸手去点——所以它自己仍有一条判据。
  */
-describe("添加节奏那颗 ✓ · 上面有字就看得见，悬停不管", () => {
+describe("添加节拍那颗 ✓ · 上面有字就看得见，悬停不管", () => {
   /** 输入框和它右边那颗 ✓。 */
   function beatAddRow() {
-    const input = screen.getByRole("textbox", { name: "添加节奏" });
-    const confirm = screen.getByRole("button", { name: "确认添加节奏" });
+    const input = screen.getByRole("textbox", { name: "添加节拍" });
+    const confirm = screen.getByRole("button", { name: "确认添加节拍" });
     return { input, confirm };
   }
 
@@ -6990,9 +6990,9 @@ describe("侧栏章节行 · 右边不留死空间", () => {
 describe("创作页左栏 · 输入法选字时回车不提交", () => {
   const structure = () => screen.getAllByRole("complementary")[0];
 
-  it.each(COMPOSING)("添加节奏（%s）：选字时回车不添，不带选字标记的回车添上", (_name, composing) => {
+  it.each(COMPOSING)("添加节拍（%s）：选字时回车不添，不带选字标记的回车添上", (_name, composing) => {
     openWrite();
-    const field = within(structure()).getByRole("textbox", { name: "添加节奏" });
+    const field = within(structure()).getByRole("textbox", { name: "添加节拍" });
     fireEvent.change(field, { target: { value: "夜雨" } });
 
     fireEvent.keyDown(field, { key: "Enter", ...composing });

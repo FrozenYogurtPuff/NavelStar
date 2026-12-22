@@ -1710,7 +1710,7 @@ function StructureTree({
               className="mb-3 rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-white/50 px-3 py-3"
             >
               <p className="text-[13px] leading-6 text-(color:--c-978c82)">
-                还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
+                这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。
               </p>
               <div className="mt-3">
                 <div className="text-[12px] text-(color:--c-988d82)">① 给作品起名</div>
@@ -2274,9 +2274,9 @@ function StructureTree({
                       );
                     })}
                     <AddRowField
-                      label="添加节奏"
-                      placeholder="添加节奏"
-                      confirmLabel="确认添加节奏"
+                      label="添加节拍"
+                      placeholder="添加节拍"
+                      confirmLabel="确认添加节拍"
                       onAdd={addBeat}
                     />
                   </div>
@@ -7461,7 +7461,7 @@ export function WriteSurface() {
                 这个作品还没有任何卷章
               </div>
               <p className="mt-2 text-[13px] leading-6 text-(color:--c-978c82)">
-                正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
+                正文写在章里，所以这一页暂时空着。「故事计划」和「世界观」两组页面不依赖卷章，现在就可以用。
               </p>
             </div>
           </div>
