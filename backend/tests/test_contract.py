@@ -541,6 +541,10 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         # 书架上「打开示例书」（EXP-BATCH46 第 2 条）：示例书的盘上名字、这一次是不是新造的。
         ("post", "/packages/sample"): ("SamplePackageResponse", {"name", "created"}),
+        # 书架上「从备份恢复」（RESTORE，`backup_restore.py`）：备份文件夹里的书和各份、一份里有什么、恢复成的新书的盘上名字。
+        ("get", "/packages/backups"): ("BackupListResponse", {"state", "detail", "books"}),
+        ("get", "/packages/backups/copy"): ("BackupCopyFacts", {"title", "volumeCount", "chapterCount", "wordCount"}),
+        ("post", "/packages/restore"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
         # 数据迁移（作者 10-11）：打包回编号、选文件回摘要、导入、取消。按编号取导出的那一下回的是 zip，在下面那一组。

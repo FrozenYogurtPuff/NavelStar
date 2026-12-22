@@ -528,7 +528,7 @@ describe("书架", () => {
  * 那句话逐字写在这儿（`NOTICE`），不只拿常量比：常量被改空、改丢一半，「在不在」那几条照样过。
  */
 describe("书架上「未设置备份文件夹」那一句", () => {
-  const NOTICE = "未设置备份文件夹。设置后，作品有改动时每小时自动备份。";
+  const NOTICE = "未设置备份文件夹。设置后，作品有改动时自动备份。";
   const notice = () => screen.queryByText(NOTICE, { exact: false });
   const action = () => screen.queryByRole("button", { name: BACKUP_UNSET_ACTION_LABEL });
   const done = new Date(Date.now() - 3_600_000).toISOString();

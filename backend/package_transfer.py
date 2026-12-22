@@ -37,6 +37,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -62,6 +63,27 @@ MODEL_SETTINGS_FILE = "model-settings.json"
 # `request_fixed` 按内容的哈希存、没有轮次那一列；留下来的轮次的 `history_json` 还指着被去掉那几轮的消息（第 N+1 轮重发的历史里带着第 N 轮）。
 # 表本身留着（导入的那一头照常打开），那边调试页这几轮照实说「记录之前」。
 DEBUG_RECORD_TABLES = ("round_request", "request_message", "request_fixed")
+
+
+class ArchiveDamaged(PackageError):
+    """包本身坏了：不是 zip、解压校验不过、里面的库打不开或校验不过、条目名不合法。导入照旧回 422 `invalid_package`（`PackageError` 那一支）；
+    书架上「从备份恢复」（`backup_restore`）按类认，各说各的原因。"""
+
+
+class BookIncomplete(PackageError):
+    """包里没有 work.sqlite3，或者它里面没有作品记录（`NOT_A_WHOLE_BOOK`）。"""
+
+
+class BookTooNew(PackageError):
+    """包里的书是比这个程序新的版本写的（`FROM_A_NEWER_VERSION`）。`title`：那本书的书名（读得出来的话）。"""
+
+    def __init__(self, message: str, title: str | None) -> None:
+        super().__init__(message)
+        self.title = title
+
+
+_ZIP_BROKEN = (zipfile.BadZipFile, zlib.error, EOFError)
+"""读 zip 时「这份文件坏了」的那几种：CRC 对不上是 `BadZipFile`，压缩流坏了是 `zlib.error`，截断在一个条目中间是 `EOFError`。"""
 
 
 @dataclass(frozen=True)
@@ -415,14 +437,14 @@ def _read_model_settings(contents: Path) -> dict[str, Any] | None:
 def _validate_import_staging(staging: Path) -> None:
     work = staging / "work.sqlite3"
     if not work.is_file():
-        raise PackageError("导入产物缺少 work.sqlite3")
+        raise BookIncomplete("导入产物缺少 work.sqlite3")
     try:
         with closed_after(sqlite3.connect(work)) as connection:
             valid = connection.execute("PRAGMA integrity_check").fetchone()
     except sqlite3.Error as exc:
-        raise PackageError("导入产物中的 work.sqlite3 无法打开") from exc
+        raise ArchiveDamaged("导入产物中的 work.sqlite3 无法打开") from exc
     if valid != ("ok",):
-        raise PackageError("导入产物中的 work.sqlite3 校验失败")
+        raise ArchiveDamaged("导入产物中的 work.sqlite3 校验失败")
     for relative in ("collab.sqlite3", "history/index.sqlite3"):
         candidate = staging / relative
         if candidate.is_file():
@@ -430,9 +452,9 @@ def _validate_import_staging(staging: Path) -> None:
                 with closed_after(sqlite3.connect(candidate)) as connection:
                     valid = connection.execute("PRAGMA integrity_check").fetchone()
             except sqlite3.Error as exc:
-                raise PackageError(f"导入产物中的 {relative} 无法打开") from exc
+                raise ArchiveDamaged(f"导入产物中的 {relative} 无法打开") from exc
             if valid != ("ok",):
-                raise PackageError(f"导入产物中的 {relative} 校验失败")
+                raise ArchiveDamaged(f"导入产物中的 {relative} 校验失败")
 
 
 # 单本导入时包里那本书这个程序打不开（EXP-BATCH2 单 6 · M8，`_refuse_a_book_this_program_cannot_open`）：回 422 `invalid_package`，`detail` 是这一句。
@@ -465,8 +487,8 @@ def _refuse_a_book_this_program_cannot_open(archive: zipfile.ZipFile) -> None:
             book_record(work)
         except BookRefused as exc:
             if exc.code == "too_new":
-                raise PackageError(FROM_A_NEWER_VERSION.format(title=f"（书「{exc.title}」）" if exc.title else "")) from exc
-            raise PackageError(NOT_A_WHOLE_BOOK) from exc
+                raise BookTooNew(FROM_A_NEWER_VERSION.format(title=f"（书「{exc.title}」）" if exc.title else ""), exc.title) from exc
+            raise BookIncomplete(NOT_A_WHOLE_BOOK) from exc
 
 
 def _member_parts(name: str) -> list[str]:
@@ -475,10 +497,10 @@ def _member_parts(name: str) -> list[str]:
     `\\x`、`C:x`、`a\\..\\b` 到了 Windows 是 `D:\\x`、`C:x`、`..` 生效，逃出解包的目录。"""
     unified = name.replace("\\", "/")
     if unified.startswith("/") or re.match(r"^[A-Za-z]:", unified):
-        raise PackageError(_UNSAFE_PATH)
+        raise ArchiveDamaged(_UNSAFE_PATH)
     parts = [part for part in unified.split("/") if part not in ("", ".")]
     if ".." in parts:
-        raise PackageError(_UNSAFE_PATH)
+        raise ArchiveDamaged(_UNSAFE_PATH)
     return parts
 
 
@@ -499,10 +521,10 @@ def _extract_zip_safely(artifact: Path, destination: Path) -> None:
                 if not parts:
                     if is_dir:
                         continue
-                    raise PackageError(_UNSAFE_PATH)
+                    raise ArchiveDamaged(_UNSAFE_PATH)
                 target = destination.joinpath(*parts)
                 if not target.resolve().is_relative_to(inside):
-                    raise PackageError(_UNSAFE_PATH)
+                    raise ArchiveDamaged(_UNSAFE_PATH)
                 planned.append((member, target, is_dir))
             for member, target, is_dir in planned:
                 if is_dir:
@@ -511,9 +533,11 @@ def _extract_zip_safely(artifact: Path, destination: Path) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(member) as source, target.open("wb") as sink:
                     copyfileobj(source, sink)
-    except zipfile.BadZipFile as exc:
-        raise PackageError("导入产物不是合法 zip") from exc
+    except _ZIP_BROKEN as exc:
+        # ~~只认 `BadZipFile`~~：压缩流坏了（`zlib.error`）、截在一个条目中间（`EOFError`）原样冒出去，回 500。
+        raise ArchiveDamaged("导入产物不是合法 zip") from exc
     except OSError as exc:
+        # 写不进解包的目录（盘满了……）：`__cause__` 是那个 OSError，「从备份恢复」看它的 errno 说原因。
         raise PackageError("导入产物无法解包") from exc
 
 
@@ -574,6 +598,26 @@ def _portable_import_files(contents: Path) -> dict[str, Path]:
     return files
 
 
+def precheck_archive(archive: zipfile.ZipFile) -> None:
+    """写任何东西之前的那一遍（导入、书架上「从备份恢复」共用）：条目名都合法（`_checked_members`）、包里那本书这个程序打得开
+    （`_refuse_a_book_this_program_cannot_open`）。不是 zip、库是坏的不在这里拒，交给 `unpack_checked`。"""
+    _checked_members(archive)
+    _refuse_a_book_this_program_cannot_open(archive)
+
+
+def unpack_checked(artifact: Path, contents: Path) -> dict[str, Path]:
+    """把一份作品包解到 `contents`（安全解包 `_extract_zip_safely`）、验过（`_validate_import_staging`）、修掉悬空的卡片起止
+    （`_repair_dangling_card_existence_bounds`）、作品库换成 WAL（`make_wal`），交回要装进书里的那几样（`_portable_import_files`：
+    模型设置那一份 `MODEL_SETTINGS_FILE` 不在里面）。导入（`import_package`）、书架上「从备份恢复」（`backup_restore.restore_copy`）共用这一份。"""
+    _extract_zip_safely(artifact, contents)
+    _validate_import_staging(contents)
+    _repair_dangling_card_existence_bounds(contents)
+    # Export wrote work.sqlite3 with VACUUM INTO (rollback-journal mode); go live already in WAL,
+    # same as a restore (`make_wal`).
+    make_wal(contents / "work.sqlite3")
+    return _portable_import_files(contents)
+
+
 def _backup_path(root: Path) -> Path:
     stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
     candidate = root.with_name(f"{root.name}_backup-{stamp}")
@@ -607,9 +651,8 @@ def import_package(
     # 这本书这个程序打不打得开也在这一遍里看（EXP-BATCH2 单 6 · M8）：打不开的，书里同样什么都不留。
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            _checked_members(archive)
-            _refuse_a_book_this_program_cannot_open(archive)
-    except (zipfile.BadZipFile, OSError):
+            precheck_archive(archive)
+    except (*_ZIP_BROKEN, OSError):
         pass
     before_import_hook(package)
     backup: Path | None = None
@@ -619,13 +662,7 @@ def import_package(
             artifact = staging / "upload.zip"
             artifact.write_bytes(payload)
             contents = staging / "contents"
-            _extract_zip_safely(artifact, contents)
-            _validate_import_staging(contents)
-            _repair_dangling_card_existence_bounds(contents)
-            # Export wrote work.sqlite3 with VACUUM INTO (rollback-journal mode); go live already in WAL,
-            # same as a restore (`make_wal`).
-            make_wal(contents / "work.sqlite3")
-            incoming = _portable_import_files(contents)
+            incoming = unpack_checked(artifact, contents)
             carried = _read_model_settings(contents)
             backup = _backup_path(root)
             os.rename(root, backup)
@@ -660,4 +697,16 @@ def import_package(
         raise PackageError("导入产物覆盖失败") from exc
 
 
-__all__ = ["ExportChoice", "PackageError", "PendingModelSettings", "export_package", "export_parts", "import_package"]
+__all__ = [
+    "ArchiveDamaged",
+    "BookIncomplete",
+    "BookTooNew",
+    "ExportChoice",
+    "PackageError",
+    "PendingModelSettings",
+    "export_package",
+    "export_parts",
+    "import_package",
+    "precheck_archive",
+    "unpack_checked",
+]

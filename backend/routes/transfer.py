@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field, model_validator
 from starlette.background import BackgroundTask
 
-from .. import auto_backup
+from .. import auto_backup, backup_restore
 from ..app_requests import StrictRequest
 from ..data_migration import (
     MigrationRefused,
@@ -34,6 +34,8 @@ from ..history import before_import
 from ..manuscript_export import export_manuscript_text
 from ..package_transfer import ExportChoice, export_package, export_parts
 from ..response_models import (
+    BackupCopyFacts,
+    BackupListResponse,
     DataExportPrepared,
     DataImportCancelled,
     DataImported,
@@ -75,6 +77,15 @@ from .common import (
 
 
 class PackageNameBody(StrictRequest):
+    name: str
+
+
+class RestoreBody(StrictRequest):
+    """`POST /packages/restore`（书架上「从备份恢复」）：备份文件夹里哪一份（子文件夹名、文件名，同 `GET /packages/backups` 回的），恢复成叫什么的新书
+    （不带后缀，同新建作品）。"""
+
+    folder: str
+    file: str
     name: str
 
 
@@ -308,6 +319,32 @@ def register(app: FastAPI) -> None:
         已经有同名的回那一本、不覆盖；作品文件夹不在同上一条回 409 `works_root_missing`。见 `backend/sample_book.py`。"""
         name, created = open_sample_book()
         return {"name": name, "created": created}
+
+    # 书架上「从备份恢复」（RESTORE，`backend/backup_restore.py`）：列备份文件夹里的书和各份、看一份里有什么、恢复成一本新书。
+    # 只读备份文件夹；恢复不碰开着的那一本、不打开新书，不打点（`skips_history_point`）。和数据迁移同一时刻只做一件（迁移导入整个换掉作品文件夹）。
+    @app.get("/packages/backups", response_model=None, responses={200: {"model": BackupListResponse}})
+    def list_backups_route() -> dict[str, Any]:
+        return backup_restore.list_backups(works_root().expanduser().resolve())
+
+    @app.get("/packages/backups/copy", response_model=None, responses={200: {"model": BackupCopyFacts}})
+    def backup_copy_route(folder: str, file: str) -> dict[str, Any] | JSONResponse:
+        try:
+            return backup_restore.copy_facts(folder, file)
+        except backup_restore.RestoreRefused as refused:
+            return JSONResponse(status_code=refused.status, content={"error": refused.code, "detail": refused.detail})
+
+    @app.post("/packages/restore", response_model=None, responses={200: {"model": PackageNameResponse}})
+    @skips_history_point  # 从备份恢复：在作品文件夹里另建一本新书，开着的那一本一个字不动，不往它里面打存档点
+    def restore_backup_route(body: RestoreBody) -> dict[str, str] | JSONResponse:
+        name = validate_package_name(body.name)
+        with one_at_a_time():
+            works = checked_works_root("恢复")
+            works.mkdir(parents=True, exist_ok=True)
+            try:
+                restored = backup_restore.restore_copy(body.folder, body.file, name, works)
+            except backup_restore.RestoreRefused as refused:
+                return JSONResponse(status_code=refused.status, content={"error": refused.code, "detail": refused.detail})
+        return {"name": restored.name}
 
     @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
     def list_packages_route() -> dict[str, Any]:

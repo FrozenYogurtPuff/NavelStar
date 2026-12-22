@@ -58,6 +58,7 @@ from .routes.common import PackageGenerationConflict, PackageNotInWorksRootError
 from .settings import clear_last_package, last_package_generation, user_settings, works_root
 from .storage import (
     CURRENT_SCHEMA_VERSION,
+    DB_FILENAME,
     PackageError,
     PackageNotFoundError,
     package_names,
@@ -109,6 +110,10 @@ async def history_write_guard(request: Request) -> None:
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         # 走到这里的 `?package=` 已经过了 `package_param_guard`（app 级依赖的第一个）：作品文件夹里的书，或者开着的那一本。
         package = request.query_params.get("package") or request.app.state.default_package
+        # 开着的那一本已经从盘上没了（作者在访达里删掉、正要从备份找回来，RESTORE）：这一笔不是写它的，三样都不做。~~照样做~~——打点、
+        # 每小时自动保存那一眼在没了的书上抛「找不到作品」，书架上打开别的书、新建都被拦成 404，恢复出来的书打不开。
+        if package is not None and not (Path(package).expanduser() / DB_FILENAME).is_file():
+            return
         if package is not None:
             try:
                 ensure_session_snapshot(package)

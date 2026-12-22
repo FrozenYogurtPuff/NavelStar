@@ -185,7 +185,12 @@ export const NEVER_BACKED_UP = "还没备份过";
  * 作者不知道有这件事，就不会去设。只说一遍、不在每本书下面各说一遍（一排书重复同一句）；书架上一本书都没有时也说。
  * 不弹框、不拦打开书、关不掉，设了就没了。设了但找不到不说这一句：那时每本书下面照旧是「备份文件夹找不到」（`backupLine`）。
  */
-export const BACKUP_UNSET_NOTICE = "未设置备份文件夹。设置后，作品有改动时每小时自动备份。";
+export const BACKUP_UNSET_NOTICE = "未设置备份文件夹。设置后，作品有改动时自动备份。";
+/**
+ * 没设备份文件夹时「从备份恢复…」灰着，旁边那几个字（RESTORE：「用现有那句『未设置备份文件夹』的说法」）。~~每小时~~（BACKUP2 起按内容比对、停笔
+ * 10 分钟就补，不是每小时）：上面那一句跟着改了。
+ */
+export const BACKUP_UNSET_REASON = "未设置备份文件夹";
 /** 那一句后面那颗按钮上的字。 */
 export const BACKUP_UNSET_ACTION = "设置";
 /**

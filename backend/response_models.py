@@ -530,6 +530,43 @@ class BackupRunResponse(ResponseModel):
     results: list[BackupRunItem]
 
 
+class BackupCopy(ResponseModel):
+    """备份文件夹里一本书的一份（书架上「从备份恢复」，RESTORE）：`file` 是文件名（恢复时原样交回），`day` 是文件名上的日子（本地日历，
+    `YYYY-MM-DD`），`at` 是备份那一刻（zip 的修改时间，UTC，`Z` 结尾），`bytes` 是 zip 多大。"""
+
+    file: str
+    day: str
+    at: str
+    bytes: int
+
+
+class BackupBook(ResponseModel):
+    """备份文件夹里认得的一本（一个子文件夹）。`title` 是最新那一份里的书名（读不出来是子文件夹名）；`shelf_name` 是书架上认这个子文件夹的那一本
+    （包名，带后缀），书架上没有是 null。`copies` 新的在前。"""
+
+    folder: str
+    title: str
+    shelf_name: str | None
+    copies: list[BackupCopy]
+
+
+class BackupListResponse(ResponseModel):
+    """`GET /packages/backups`：`off` 没设备份文件夹、`missing` 找不到（`detail` 是给作者看的那一句，`books` 是空的）、`ok`。"""
+
+    state: Literal["off", "missing", "ok"]
+    detail: str | None
+    books: list[BackupBook]
+
+
+class BackupCopyFacts(ResponseModel):
+    """`GET /packages/backups/copy`：那一份里的书名、几卷几章、多少字（字数同书架上那个数）。"""
+
+    title: str
+    volume_count: int
+    chapter_count: int
+    word_count: int
+
+
 class PackageListResponse(ResponseModel):
     packages: list[str]
     current: str | None
