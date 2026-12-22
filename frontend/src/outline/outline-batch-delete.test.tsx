@@ -84,7 +84,8 @@ describe("故事线大纲树 · 多选删除", () => {
     expect(sentTo(server, "/deletions")).toHaveLength(1);
     // 一个框、一次批量：没有逐个的 DELETE。
     expect(server.log.filter((sent) => sent.method === "DELETE")).toHaveLength(0);
-    expect(screen.getByRole("status")).toHaveTextContent("已删除 2 个计划节点。按 Ctrl+Z 撤回删除。");
+    // 树先跟上、那一句随后说（同一趟里晚一拍）：等到说了为止。下面「已撤回删除」同。
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已删除 2 个计划节点。按 Ctrl+Z 撤回删除。"));
     // 删完多选关掉；撤回不进底下那一行（大纲的删除一直是 ⌘Z 撤）。
     expect(screen.queryByRole("checkbox", { name: /^选中「/ })).toBeNull();
     expect(document.querySelector("[data-delete-undo]")).toBeNull();
@@ -92,7 +93,7 @@ describe("故事线大纲树 · 多选删除", () => {
     fireEvent.keyDown(tree(), { key: "z", metaKey: true });
     await waitFor(() => expect(titles()).toEqual(ORIGINAL));
     expect(sentTo(server, "/deletions/batch-1/restore")).toHaveLength(1);
-    expect(screen.getByRole("status")).toHaveTextContent("已撤回删除 2 个计划节点。");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已撤回删除 2 个计划节点。"));
     // 一步回整批：再按一次 ⌘Z 撤的是它前面那一步（这里没有了），不是批里的第二个。
     fireEvent.keyDown(tree(), { key: "z", metaKey: true });
     expect(screen.getByRole("status")).toHaveTextContent("没有可以撤回的了。");
@@ -168,10 +169,42 @@ describe("故事线大纲树 · 多选删除", () => {
     fireEvent.click(deleteButton(1));
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删除节点" })).getByRole("button", { name: "删除" }));
     await waitFor(() => expect(titles()).toEqual(["1:青绫私信", "1.1:南市放火", "2:当众揭穿（改）"]));
+    // 删成了那一步要等批号回来才记进撤回栈，说「已删除……按 ⌘Z 撤回」就是记好了。
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已删除 1 个计划节点"));
 
     fireEvent.keyDown(tree(), { key: "z", metaKey: true });
     await waitFor(() => expect(titles()).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:青绫私信", "2.1:南市放火", "3:当众揭穿（改）"]));
     fireEvent.keyDown(tree(), { key: "z", metaKey: true });
+    await waitFor(() => expect(titles()).toEqual(ORIGINAL));
+  });
+
+  /*
+    整批拿回来那一下，树先画回来、撤回栈随后才摆回去的话，作者看着节点回来了紧跟着再按 ⌘Z 就落空（说「没有可以撤回的了」）——门槛上偶发红过一次（12-23）。
+    这里不等别的：树一画回来（DOM 一变）当场按第二下。变异点：重读之后才记下要摆回去的那一叠；摆回去放在 `useEffect` 里。
+  */
+  it("整批拿回来、树刚画回来的那一刻紧跟着再按 ⌘Z：撤的是前面那一步，不落空", async () => {
+    openOutline();
+    const field = within(lineRegion()).getByRole("textbox", { name: "3 标题" }) as HTMLTextAreaElement;
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "当众揭穿（改）" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(titles()).toContain("3:当众揭穿（改）"));
+    fireEvent.click(multi());
+    fireEvent.click(box("沈砚入巡夜司"));
+    fireEvent.click(deleteButton(1));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删除节点" })).getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已删除 1 个计划节点"));
+
+    let pressed = 0;
+    const watch = new MutationObserver(() => {
+      if (pressed > 0 || !titles().includes("1:沈砚入巡夜司")) return;
+      pressed += 1;
+      fireEvent.keyDown(tree(), { key: "z", metaKey: true });
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    fireEvent.keyDown(tree(), { key: "z", metaKey: true });
+    await waitFor(() => expect(pressed).toBe(1));
+    watch.disconnect();
     await waitFor(() => expect(titles()).toEqual(ORIGINAL));
   });
 
