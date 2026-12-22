@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator, Mapping, Sequence
@@ -9,6 +10,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
@@ -96,6 +98,12 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+@lru_cache(maxsize=1)
+def _schema_objects(schema: str) -> frozenset[str]:
+    """建表那一串里的表和索引的名字：都在库里 = 建全了。"""
+    return frozenset(re.findall(r"CREATE (?:UNIQUE )?(?:TABLE|INDEX) IF NOT EXISTS (\w+)", schema))
+
+
 def _add_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
     """旧书上补一列。**同时打开会撞**（10-05 8000：刚重启时 `/change-items`、`/change-sets` 两个请求同时第一次打开这本书，都看到「没这一
     列」、都去加，后加的那个 `duplicate column name`，各 500 一次）：看和加之间别人先加好了，就当它已经在——要的那一列在了，和自己加的一样。
@@ -155,7 +163,7 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     # 下面那一串 `CREATE … IF NOT EXISTS` 表都在的时候不拿写锁。
     if conn.execute("PRAGMA user_version").fetchone()[0] != 2:
         conn.execute("PRAGMA user_version = 2")
-    conn.executescript(
+    schema = (
         """
         CREATE TABLE IF NOT EXISTS thread (
           id TEXT PRIMARY KEY, focus_json TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -432,6 +440,18 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         );
         """
     )
+    # **没建全的一笔事务写完**（12-23 三单合一的门槛 gate-2 红过一次）：~~一句一句各自提交~~——新书第一次打开要建三十几张表和索引，回滚日志模式下
+    # 每一句都要整库的独占锁、都要落一次盘；开页那一刻同时进来的七八个请求排在后面，盘正忙时等满 5 秒（sqlite3 默认忙等）就是 503 `write_busy`。
+    # 先拿写锁再建：同时打开的几个里只有一个真写，别的等它这一笔提交完，看到都在、什么都不写。都在的（平常每一次）照旧原样跑一遍，不拿写锁。
+    present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    if _schema_objects(schema) <= present:
+        conn.executescript(schema)
+    else:
+        try:
+            conn.executescript(f"BEGIN IMMEDIATE;{schema}COMMIT;")
+        except BaseException:
+            conn.close()  # 没提交的那一笔跟着撤掉，不留半套表
+            raise
     conn.commit()
     return conn
 
