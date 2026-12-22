@@ -282,7 +282,7 @@ function refsTag(work: Work, node: PlanNode): { text: string; full: string; deri
  * ~~「第1章 空座位与夜班收银台 – 第45章 只是暂住」~~：长章名一枚就占满一行。几处写成「第 1–3、7 章」，多过三处只写头一处「第 1–3 章 等 5 处」。
  * 有一章认不出号（已失效的章、不在叙事次序里）交回 `null`，照旧写章名。
  */
-function refsShortText(work: Work, spans: readonly NarrativeSpan[]): string | null {
+export function refsShortText(work: Work, spans: readonly NarrativeSpan[]): string | null {
   const numbers = spans.map((span) => {
     const from = chapterHeading(work, span.from.chapterId).number;
     const to = chapterHeading(work, span.to.chapterId).number;
