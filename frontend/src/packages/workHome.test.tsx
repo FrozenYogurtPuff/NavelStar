@@ -421,10 +421,10 @@ describe("书架", () => {
     // ~~3 格（两本书 + 新建）~~：EXP-BATCH46 第 2 条加了「打开示例书」那一格。
     expect(items).toHaveLength(4);
     expect(within(items[items.length - 2]).getByRole("button", { name: SAMPLE_BOOK_LABEL })).toBeInTheDocument();
-    expect(within(items[0]).getByRole("button").getAttribute("aria-label")).toContain(
-      displayPackageName(work.packageName),
-    );
-    expect(within(items[1]).getByRole("button").getAttribute("aria-label")).toContain("第二部");
+    // 每本书的格子里两颗按钮：打开书那一颗（可访问名以书名开头）、封面右上角「⋯」（「「书名」的更多操作」，RESTORE）。
+    expect(within(items[0]).getByRole("button", { name: new RegExp(`^${displayPackageName(work.packageName)}`) })).toBeInTheDocument();
+    expect(within(items[1]).getByRole("button", { name: /^第二部/ })).toBeInTheDocument();
+    expect(within(items[0]).getByRole("button", { name: `「${displayPackageName(work.packageName)}」的更多操作` })).toBeInTheDocument();
     // 新建那一格永远是最后一格。
     expect(within(items[items.length - 1]).getByRole("button", { name: NEW_WORK_LABEL })).toBeInTheDocument();
   });
