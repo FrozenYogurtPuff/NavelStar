@@ -142,6 +142,10 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         # 写回来的正文没写完（AITRUST 第 2 条，`writer.CUT_SENTENCES` 的键：length / content_filter）：全自动模式不采纳它那一条（`auto_step.adopt_on_backend`）。同上只加一列。
         _add_column(conn, "handoff", "prose_cut", "TEXT")
     # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
+    # 自动压缩连着失败几次、最后一次失败时能压的那几轮多长（AITRUST 第 4 条，`compaction.auto_allowed`）：同上只加两列，旧的那几行是 0 次。
+    if "thread_compaction" in tables:
+        _add_column(conn, "thread_compaction", "auto_failures", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, "thread_compaction", "auto_failed_tokens", "INTEGER")
     if "round_persona" in tables:
         _add_column(conn, "round_persona", "failure_reason", "TEXT")
         # 改写请求发出去了没有（CONTROL 11-12：选的改写模型用不了时根本没发，用量那一格是 null、不是 0 秒）。
@@ -303,7 +307,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         -- `outcome` 是 replaced / nothing（没什么可压）/ not_shorter / mismatch / failed / interrupted；`detail` 是给作者看的那一句。只留最近一次。
         CREATE TABLE IF NOT EXISTS thread_compaction (
           thread_id TEXT PRIMARY KEY REFERENCES thread(id),
-          outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT, at TEXT NOT NULL
+          outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT, at TEXT NOT NULL,
+          auto_failures INTEGER NOT NULL DEFAULT 0, auto_failed_tokens INTEGER
         );
         -- 交接单（作者 10-26 再改，调研报告第十节：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。
         -- 这个过程可以由用户审阅并批准」）：对话模型用 `draft_handoff` 起草 / 改，作者在界面上看、改、放弃，点批准那一轮才交给正文模型写
