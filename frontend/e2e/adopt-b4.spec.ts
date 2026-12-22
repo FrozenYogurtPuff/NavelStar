@@ -533,7 +533,8 @@ test("同一章三条「全部应用」：同一段里两处 + 第 3 段一处�
 
   for (const id of ids) await expect.poll(() => statusOf(world, id), { timeout: 30_000 }).toBe("adopted");
   expect(await textOf(world, "c3")).toBe(original.replace(FIRST_OLD, FIRST_NEW).replace(OLD, NEW).replace(THIRD_OLD, THIRD_NEW));
-  expect(batchIds).toHaveLength(3);
+  // 前面那一道是测试进程自己问后端（fetch /change-items）：`page.on("request")` 的事件要从浏览器传回来，可能比它晚到，听到的那一份要 poll（r2 add-chapter-rename 那一类）。
+  await expect.poll(() => batchIds).toHaveLength(3);
   expect(new Set(batchIds).size).toBe(1);
   expect(batchIds[0]).not.toBeNull();
   await expect(editor(page)).toContainText(FIRST_NEW, { timeout: 15_000 });

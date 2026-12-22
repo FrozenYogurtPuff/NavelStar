@@ -396,7 +396,8 @@ test("有没存上的字时拆：那几个字还存不上就先不拆、说一�
   await expect
     .poll(async () => (await volume(page, world)).find((one) => one.title === "火光")?.text ?? "（还没有这一章）", { timeout: 30_000 })
     .toBe(`${c3Text.slice(CUT_BETWEEN_BEATS)}${words}`);
-  expect(splits).toHaveLength(1);
+  // 前面那一道是测试进程自己问后端（page.request GET /work）：`page.on("request")` 的事件要从浏览器传回来，可能比它晚到，听到的那一份要 poll（r2 add-chapter-rename 那一类）。
+  await expect.poll(() => splits).toHaveLength(1);
   // 等自动重试那一拍过去：前一章照样只有拆点前那一截（~~重发的那一笔把整章——连同拆走的后半——存回前一章~~）。
   await page.waitForTimeout(5_000);
   expect((await volume(page, world)).find((one) => one.title === "青绫纸")?.text).toBe(c3Text.slice(0, CUT_BETWEEN_BEATS));

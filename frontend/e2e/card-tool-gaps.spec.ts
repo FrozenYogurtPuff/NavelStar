@@ -201,8 +201,9 @@ test("删概念卡：卡上写清连带删掉哪张关系卡 → 应用 → 卡�
   await undo(card);
   await expect.poll(() => conceptOf(page, world, "k5")).toEqual(k5);
   await expect.poll(() => relationOf(page, world, "rel1")).toEqual(rel1);
-  expect(requests.filter((one) => one.method === "POST" && one.path === "/change-items/adopt")).toHaveLength(1);
-  expect(requests.filter((one) => one.method === "POST" && /^\/change-items\/[^/]+\/undo$/.test(one.path))).toHaveLength(1);
+  // 前面那一道是测试进程自己问后端（page.request GET /work）：`page.on("request")` 的事件要从浏览器传回来，可能比它晚到，听到的那一份要 poll（r2 add-chapter-rename 那一类）。
+  await expect.poll(() => requests.filter((one) => one.method === "POST" && one.path === "/change-items/adopt")).toHaveLength(1);
+  await expect.poll(() => requests.filter((one) => one.method === "POST" && /^\/change-items\/[^/]+\/undo$/.test(one.path))).toHaveLength(1);
   expect(requests.filter((one) => one.method === "DELETE" || (one.method === "PATCH" && one.path.endsWith("/status")))).toEqual([]);
   expect(requests.filter((one) => one.path.endsWith("/restore-removed") || one.path.endsWith("/revert"))).toEqual([]);
 });
