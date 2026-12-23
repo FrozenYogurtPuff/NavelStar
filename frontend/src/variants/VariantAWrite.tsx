@@ -910,7 +910,7 @@ const ChapterRow = memo(function ChapterRow({
               章节状态的记号（CHAPTERSTATE，`ChapterStatusMark`）跟在名字后面、和名字一起贴着字收窄：名字长了先截名字，记号留着；不挤字数、不盖锁（那两样在行的另一头）。
               草稿不画，这一格就和原来一模一样。
             */}
-            <span className="flex min-w-0 max-w-full items-center gap-1 self-start">
+            <span data-chapter-name="" className="flex min-w-0 max-w-full items-center gap-1 self-start">
             <span
               className={`min-w-0 truncate text-[13.5px] ${
                 current
