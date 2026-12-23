@@ -753,7 +753,10 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
      */
     const line = unvolumed.parentElement as HTMLElement;
     expect((line.textContent ?? "").trim().startsWith("·")).toBe(false);
-    expect((line.textContent ?? "").trim()).toBe(
+    // 这一行末尾还有一颗章节状态（CHAPTERSTATE 第 1 节，`ChapterStatusPicker`）：比的是它前面的卷名和号。
+    const picker = line.querySelector("[data-chapter-status-picker]");
+    expect(picker).not.toBeNull();
+    expect((line.textContent ?? "").replace(picker?.textContent ?? "", "").trim()).toBe(
       `${UNVOLUMED_TITLE}·${number.textContent ?? ""}`,
     );
   });
