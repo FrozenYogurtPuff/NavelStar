@@ -42,6 +42,24 @@ async function chapterText(world: World, id: string): Promise<string> {
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 const badge = (page: Page): Locator => page.locator("[data-today-words]");
 
+/** 光标放到正文里 `needle` 那几个字后面（同 `book-replace.spec.ts` 的 `clickAfter`）：Mac 上 ⌘End 不是「到正文末尾」，不靠它。 */
+async function clickAfter(page: Page, needle: string) {
+  const box = await page.getByRole("textbox", { name: "章节正文" }).evaluate((root, needle) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const at = (node.textContent ?? "").indexOf(needle);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at + needle.length - 1);
+      range.setEnd(node, at + needle.length);
+      const rect = [...range.getClientRects()].find((one) => one.width > 0)!;
+      return { x: rect.right - 1, y: rect.top + rect.height / 2 };
+    }
+    throw new Error(`正文里没有「${needle}」`);
+  }, needle);
+  await page.mouse.click(box.x, box.y);
+}
+
 async function openChapter(page: Page, title: string) {
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
@@ -58,8 +76,8 @@ test("打字跟着变、刷新还对、全书替换不变", async ({ page, world
   expect((await today(world)).baseline).toBeNull();
 
   // 2. 打字：不数空白，「夜深了。」是 4 个字。
-  await editor(page).click();
-  await page.keyboard.press("ControlOrMeta+End");
+  // 接在这一章最后一句后面（样书第 3 章的末句）。
+  await clickAfter(page, "可火光已经亮了。");
   await page.keyboard.type(" 夜深了。");
   await expect(badge(page)).toHaveText("今日 +4", { timeout: 15_000 });
   await expect.poll(async () => (await chapterText(world, "c3")).endsWith("夜深了。")).toBe(true);
