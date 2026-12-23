@@ -118,6 +118,56 @@ const drawnGlyphs: Record<string, ReactNode> = {
     </svg>
   ),
   /*
+   * 又画掉七个（单子 UIPOLISH 返修 3）：~~`▥` `⌘` `⊙` `▱` `⌁` `☰` `✦`~~ 同样偏小。规格同上面这一族。名字照旧，用到它们的地方不用改。
+   * - `outline`（大纲那一类：章纲、卷卡）画成带圆点的三行，和浮窗目录那颗三道等长细线的 `menu` 分得开（`menu` 头上那一段说的就是这一件）。
+   * - `spark`：形状照旧是四角星，只是画出来（~~「✦ 那一颗仍旧是 ✦：那是作者在正文里认得的那个记号」~~——正文里那个 ✦ 小标记 2026-09-12 已经撤了）。
+   * - **`history` 的 ↺ 不动**：作者 11-16（exp EXP-BATCH34）点名用过它——「那个 ↺ 挪到了时间点那一行的最后……在箭头后面的一定距离后有 ↺」。
+   */
+  book: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="book" className="h-[1em] w-[1em]">
+      <rect x="3" y="2" width="10" height="12" rx="1.6" />
+      <path d="M5.6 2v12M7.8 5.4h3M7.8 8h3" />
+    </svg>
+  ),
+  plan: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="plan" className="h-[1em] w-[1em]">
+      <path d="M2.6 3.8h3.6M2.6 12.2h3.6M6.2 3.8v8.4M6.2 8h3.6" />
+      <circle cx="11.8" cy="8" r="1.8" />
+    </svg>
+  ),
+  target: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="target" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="5.8" />
+      <circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  note: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="note" className="h-[1em] w-[1em]">
+      <path d="M3 3.6A1.6 1.6 0 0 1 4.6 2h6.8A1.6 1.6 0 0 1 13 3.6v6.6L9.2 14H4.6A1.6 1.6 0 0 1 3 12.4z" />
+      <path d="M13 10.2H10a.8.8 0 0 0-.8.8V14" />
+    </svg>
+  ),
+  link: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="link" className="h-[1em] w-[1em]">
+      <path d="M6.6 9.4l2.8-2.8" />
+      <path d="M7.6 4.4l1-1a2.6 2.6 0 0 1 3.7 3.7l-1 1" />
+      <path d="M8.4 11.6l-1 1a2.6 2.6 0 0 1-3.7-3.7l1-1" />
+    </svg>
+  ),
+  outline: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="outline" className="h-[1em] w-[1em]">
+      <path d="M6 4h7.4M6 8h7.4M6 12h7.4" />
+      <circle cx="3.2" cy="4" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="3.2" cy="8" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="3.2" cy="12" r=".9" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  spark: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="spark" className="h-[1em] w-[1em]">
+      <path d="M8 2.2c.5 3.3 2.5 5.3 5.8 5.8-3.3.5-5.3 2.5-5.8 5.8-.5-3.3-2.5-5.3-5.8-5.8 3.3-.5 5.3-2.5 5.8-5.8z" />
+    </svg>
+  ),
+  /*
    * 最左边图标栏那十一个（作者 11-14 批的左侧导航，单子 order-left-rail；图形照 exp 原型 `proto-rail4.mjs` 的 `I` 那一段）：书架 左箭头、
    * 正文 笔、故事线 两条交织的线、大纲 缩进列表、时间轴 竖线两节点、时序图 坐标轴折线、设定卡 叠卡、参考资料 翻开的书、浮窗 两个叠窗、
    * 设置 滑块、更多 三点。规格同这一组别的（viewBox 16、stroke 1.4、圆头圆角）。

@@ -159,7 +159,7 @@ describe("提议类型 badge · 节拍单成一类", () => {
   /*
     作者 2026-09-27：「节拍proposal的badge也改成节拍，不要还叫大纲」。~~节拍、章都是「☰大纲」~~。
   */
-  it("节拍新增卡：badge 是「节拍」，打头一个画出来的图标；章改名卡照旧是「☰大纲」", async () => {
+  it("节拍新增卡：badge 是「节拍」，打头一个画出来的图标；章改名卡照旧是「大纲」（打头的记号画出来）", async () => {
     stub([beatAdd("bn", 0), chapterRename("rn", 1)]);
     open();
     await waitFor(() => expect(card("bn")).not.toBeNull());
@@ -173,7 +173,9 @@ describe("提议类型 badge · 节拍单成一类", () => {
     expect(icon?.querySelector("svg")).not.toBeNull();
 
     expect(family("rn")).toHaveAttribute("data-family-badge", "outline");
-    expect(family("rn")?.textContent).toBe("☰大纲");
+    // 大纲那一类的记号也是画的了（`outline`，UIPOLISH 返修 3）：字里不再有「☰」。
+    expect(family("rn")?.textContent).toBe("大纲");
+    expect(family("rn")?.querySelector('[data-icon="outline"]')).not.toBeNull();
   });
 });
 

@@ -1488,7 +1488,7 @@ describe("采纳 · 稿子那一族：改章名", () => {
     const title = await screen.findByText("青绫纸 → 夜巡");
     const card = title.closest("li") as HTMLElement;
     const badges = [...(card.querySelector("[data-card-badges]")?.children ?? [])].map((one) => one.textContent);
-    expect(badges.slice(0, 3)).toEqual(["待处理", "☰大纲", "修改"]);
+    expect(badges.slice(0, 3)).toEqual(["待处理", "大纲", "修改"]);
     expect(screen.queryByText("这一条可以照原样应用")).toBeNull();
   });
 });
