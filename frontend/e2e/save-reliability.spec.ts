@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterPlacesFromDisk, readChapterTextFromDisk, readPlanNodeFromDisk } from "./lib/db";
 import { makeSamplePackage, seedHistory, startSampleWorld, type World } from "./lib/world";
-import { leaveHistory, openBookHistory, railItem } from "./lib/nav";
+import { exportManuscript, leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 保存可靠性（EXP-BATCH2 单 4 · H5 / M1 / M2 / L3 / L4 + EXP-BATCH4 B8，单子 order-fe-save-reliability）。
@@ -406,8 +406,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     });
 
     // 导出整书（作品菜单里那一颗）。
-    await railItem(page, "更多").click();
-    await page.getByRole("button", { name: "导出整书", exact: true }).click();
+    await exportManuscript(page);
     await expect(page.getByText(blocked("导出", "否则导出的文件中不会有这些改动"), { exact: true })).toBeVisible();
     await shoot(page, "b8-export-manuscript-blocked.png");
 
@@ -446,7 +445,6 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
   // 放开以后那一笔自己存上，导出照常。
   await expect(page.getByRole("alert")).toHaveCount(0, { timeout: RETRY_WAIT });
   const downloading = page.waitForEvent("download");
-  await railItem(page, "更多").click();
-  await page.getByRole("button", { name: "导出整书", exact: true }).click();
+  await exportManuscript(page);
   expect((await downloading).suggestedFilename()).toMatch(/\.txt$/);
 });

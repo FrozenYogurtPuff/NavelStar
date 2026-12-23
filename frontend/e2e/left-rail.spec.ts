@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
-import { clickRailPage, goTo, openMore, pinRail, rail, railItem, type RailPage } from "./lib/nav";
+import { clickRailPage, exportManuscript, goTo, openMore, pinRail, rail, railItem, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -198,9 +198,9 @@ test("原来「···」里每一项，世界观页上从「设置 / 历史 / �
     if (await box.isVisible()) await box.getByRole("button", { name: /^关闭/ }).first().click();
     await expect(page.getByRole("dialog"), `「${item}」关不掉`).toHaveCount(0);
   }
-  // 「导出整书」不开框：直接下载一份 .txt。
+  // 「导出整书…」开小框，照缺省点「导出」下载一份 .txt（EXPORTUSE；~~不开框、直接下载~~）。
   const download = page.waitForEvent("download");
-  await openMore(page, "导出整书");
+  await exportManuscript(page);
   expect((await download).suggestedFilename()).toMatch(/\.txt$/);
   // 「项目设置」不在「更多」里了（挪成了「设置」那一项）。
   await railItem(page, "更多").click();

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readPlanNodeFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { exportManuscript } from "./lib/nav";
 
 /**
  * 打字那一笔指着的东西被后端删了（EXP-BATCH7 单 25 · R5，单 4 37b37d8 M2 带来的回归；exp 探针 `exp-batch6-evidence/r/probe-keep-404.mjs`）。
@@ -111,8 +111,7 @@ test("计划节点摘要里补一句、那一刻它已经被后端删掉：横�
   // 导出整书照常导出（~~「没有导出：有改动没保存成功。先把它保存好再导出……」~~）。被拦就没有下载：等满 60 秒记一笔（~~15 秒~~，正常那一路满负载时
   // 导出也可能要好几秒），接着往下走到关页那一句。
   const downloading = page.waitForEvent("download", { timeout: 60_000 }).catch(() => null);
-  await railItem(page, "更多").click();
-  await page.getByRole("button", { name: "导出整书", exact: true }).click();
+  await exportManuscript(page);
   const exported = await downloading;
   expect.soft(exported?.suggestedFilename() ?? "导出被拦了，没有下载", "导出整书").toMatch(/\.txt$/);
   await expect.soft(page.getByText(/^没有导出：/)).toHaveCount(0);
