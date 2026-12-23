@@ -12,6 +12,7 @@ import {
 import { fetchCardCategories, fetchWork, packageGeneration, type WorkLoadFailure } from "./api/client";
 import { fetchWorkRevision, subscribeRemoteEvents } from "./remoteEvents";
 import { DEFAULT_AI_MODE, fetchAiMode, putAiMode, type AiMode, type AiModeState, type ModeChange } from "./api/aiMode";
+import { rememberStatuses, rememberedStatus } from "./chapterStatus";
 import type { ThreadPin } from "./agent/activeThread";
 import {
   createBeat,
@@ -79,6 +80,7 @@ import {
   relocateNote,
   relocateNoteFolder,
   relocateChapter as relocateChapterWrite,
+  setChapterStatuses as setChapterStatusesWrite,
   relocateTimeNode as relocateTimeNodeWrite,
   TIME_MOVE_INVERTS,
   type InvertedCard,
@@ -277,6 +279,7 @@ import type {
   LockRef,
   ChangePreviewTarget,
   Chapter,
+  ChapterStatus,
   LiveShot,
   Concept,
   ContextAddition,
@@ -1427,6 +1430,11 @@ export type Session = {
    */
   /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
   renameChapter: (chapterId: string, title: string, failure?: FailureMode) => WriteRefusal | undefined;
+  /**
+   * 改几章的状态（CHAPTERSTATE：草稿 / 定稿 / 已发布）：章树右键（多选着几章一起改）、正文抬头那一处。几章一起是一笔（`PUT /chapters/status`），
+   * 各给各的一档（撤销时各回各的）。只是一个标记：不碰正文、不推 `version`。有一章不在了就一笔不发、说那一句。
+   */
+  setChapterStatuses: (statuses: ReadonlyMap<string, ChapterStatus>) => WriteRefusal | undefined;
   /**
    * 挪一章（采纳 / 撤回「挪章」提议）：落进 `volumeId` 那一组，那一组的完整新顺序是
    * `orderedSiblingIds`（含它自己），原样走 `PUT /chapters/{id}/location`。顺序由调用方从
@@ -4214,9 +4222,10 @@ function SessionState({
     pickedLineId !== null && storyLines.some((line) => line.id === pickedLineId)
       ? pickedLineId
       : (storyLines[0]?.id ?? null);
-  const [chapters, setChaptersState] = useState<Chapter[]>(() =>
-    work.chapters.map(copyChapter),
-  );
+  const [chapters, setChaptersState] = useState<Chapter[]>(() => {
+    rememberStatuses(work.chapters);
+    return work.chapters.map(copyChapter);
+  });
   const chaptersRef = useRef(chapters);
   /**
    * 卷。**这一单之前它只从 `work` 上读**：没有任何界面建得出卷（上面那段说的「三片」里没有它）。
@@ -4567,6 +4576,8 @@ function SessionState({
 
   const setChapters = (next: Chapter[]) => {
     chaptersRef.current = next;
+    // 章节状态（CHAPTERSTATE）：记下在的那几章现在是哪一档，按原 id 插回来的章从这里取（`chapterStatus.ts` 的 `rememberedStatus`）。
+    rememberStatuses(next);
     setChaptersState(next);
   };
 
@@ -6611,6 +6622,8 @@ function SessionState({
       wordCount: 0,
       version: 0,
       timePointId: null,
+      // 新建的一章是草稿（CHAPTERSTATE）。
+      status: "draft",
       // 空串就是「还没写」章纲（`types.ts` 的 `Chapter.outline`），新建的一章当然还没写。
       outline: "",
       beats: [],
@@ -6678,6 +6691,8 @@ function SessionState({
       // 一章刚建出来两样都还没有。
       wordCount: 0,
       version: 0,
+      // 新添的一章是草稿（CHAPTERSTATE）。
+      status: "draft",
       // 新添的一章不钉时刻——撤回判定也要求它是 `null`（§5.2）。
       timePointId: null,
       outline: spec.outline,
@@ -7148,6 +7163,32 @@ function SessionState({
         ),
       describe: { scope: "卷章", subject: title, action: "update" },
     });
+  };
+
+  /** 见 `Session.setChapterStatuses`。乐观改、失败整笔回滚（`chapterSlot`，同挪章）；进历史那一句「卷章 · 改」。 */
+  const setChapterStatuses = (statuses: ReadonlyMap<string, ChapterStatus>): WriteRefusal | undefined => {
+    if (statuses.size === 0) return undefined;
+    const current = chaptersRef.current;
+    const ids = [...statuses.keys()];
+    if (ids.some((target) => !current.some((chapter) => chapter.id === target))) return refuse("这一章已经不在了");
+    // 章级拆 / 合在路上：落地会照回包把那几章整行盖回去，途中改的那一档屏幕上会退回（同改章名那一道）。
+    for (const target of ids) {
+      const splitting = chapterShapedRefusal(target);
+      if (splitting !== undefined) return splitting;
+    }
+    const apply = (held: readonly Chapter[]): Chapter[] =>
+      held.map((chapter) => {
+        const next = statuses.get(chapter.id);
+        return next === undefined || next === chapter.status ? chapter : { ...chapter, status: next };
+      });
+    setChapters(apply(current));
+    const first = current.find((chapter) => chapter.id === ids[0]);
+    chapterSlot.write({
+      send: () => setChapterStatusesWrite({ statuses: ids.map((chapterId) => ({ chapterId, status: statuses.get(chapterId) ?? "draft" })) }),
+      confirm: (held) => apply(held),
+      describe: { scope: "卷章", subject: ids.length === 1 ? first?.title ?? "" : `${ids.length} 章`, action: "update" },
+    });
+    return undefined;
   };
 
   /**
@@ -11744,6 +11785,7 @@ function SessionState({
       deleteVolume,
       dissolveVolume,
       renameChapter,
+      setChapterStatuses,
       relocateChapter,
       deleteChapter,
       deleteMany,

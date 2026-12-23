@@ -1,5 +1,6 @@
 import type { ChangeItemView } from "./api/writes";
 import { parseApplication, type Application, type TombstoneRead } from "./changeList";
+import { rememberedStatus } from "./chapterStatus";
 import { manuscriptCharacterCount } from "./manuscript";
 import { INITIAL_VALUE_KEY } from "./model";
 import type {
@@ -216,6 +217,8 @@ function chaptersBack(
       version: was?.version ?? 0,
       timePointId: strOrNull(one, "timePointId"),
       outline: str(one, "outline"),
+      // 状态不在行上（CHAPTERSTATE）：还在的那一章照它现在的，插回来的那一章照它最后一次见到的（后端那一边自己回来）。
+      status: was?.status ?? rememberedStatus(id),
       beats: beatsBefore.filter((beat) => str(beat, "chapterId") === id).map(beatFrom),
       text,
     };
@@ -503,6 +506,7 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
         version: 0,
         timePointId: strOrNull(row, "timePointId"),
         outline: str(row, "outline"),
+        status: rememberedStatus(str(row, "id")),
         beats: rows(payload["beats"]).map(beatFrom),
         text,
       };

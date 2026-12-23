@@ -3091,6 +3091,27 @@ export interface paths {
         patch: operations["patch_chapter_chapters__chapter_id__patch"];
         trace?: never;
     };
+    "/chapters/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Chapter Statuses
+         * @description 章节状态（CHAPTERSTATE）：章树右键、正文抬头改的那一档，几章一起改是一笔。只是一个标记，不锁正文；有一章不在 404、一章都不写。
+         *     AI 和外面接进来的工具没有改它的路（读得到：章列表里带着）。
+         */
+        put: operations["put_chapter_statuses_chapters_status_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chapters/{chapter_id}/location": {
         parameters: {
             query?: never;
@@ -5372,6 +5393,11 @@ export interface components {
             version: number;
             /** Timepointid */
             timePointId: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "final" | "published";
             /** Beats */
             beats: components["schemas"]["Beat"][];
             /** Text */
@@ -5571,6 +5597,24 @@ export interface components {
             kind: "chapterSplitIntoNext";
             before: components["schemas"]["ChapterPairStructure"];
             after: components["schemas"]["ChapterPairStructure"];
+        };
+        /** ChapterStatusItem */
+        ChapterStatusItem: {
+            /** Chapterid */
+            chapterId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "final" | "published";
+        };
+        /**
+         * ChapterStatuses
+         * @description `PUT /chapters/status`：几章各改成哪一档（草稿 / 定稿 / 已发布，CHAPTERSTATE）。
+         */
+        ChapterStatuses: {
+            /** Statuses */
+            statuses: components["schemas"]["ChapterStatusItem"][];
         };
         /** ChapterStructure */
         ChapterStructure: {
@@ -6661,7 +6705,7 @@ export interface components {
              */
             change: "added" | "deleted" | "changed";
             /** Fields */
-            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope")[];
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope" | "status")[];
             /** Plus */
             plus: number | null;
             /** Minus */
@@ -6767,7 +6811,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope";
+            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope" | "status";
             /** Timepointid */
             timePointId: string | null;
             /** Timepointname */
@@ -6819,7 +6863,7 @@ export interface components {
             /** Change */
             change: ("added" | "deleted" | "changed" | "unchanged") | null;
             /** Fields */
-            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope")[];
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope" | "status")[];
             /** Plus */
             plus: number | null;
             /** Minus */
@@ -6882,7 +6926,7 @@ export interface components {
             /** Change */
             change: ("added" | "deleted" | "changed" | "unchanged") | null;
             /** Fields */
-            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope")[];
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope" | "status")[];
             /** Plus */
             plus: number | null;
             /** Minus */
@@ -16669,6 +16713,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ChapterPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_statuses_chapters_status_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterStatuses"];
             };
         };
         responses: {

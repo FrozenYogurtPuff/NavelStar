@@ -10,12 +10,17 @@ import { LAYER } from "../layers";
  * （CONTROL 12-23 看图看出来的；守卫在 `colorTokens.test.ts`）。
  *
  * 画进 `body`（`createPortal`）：卷头那几行在会滚、会裁的栏里，`fixed` 摆在里面会被祖先的 `transform` / `contain` 改了参照。
+ *
+ * 宽：至少 `w-36`（卷头那几项照旧这么宽），字长的项（章那一行右键要加的「让 AI 收尾这一章」，CONTROL 12-23）自己撑开、最宽 `max-w-72`。
+ * ~~固定 `w-36`~~：长一点的字会折成两行。
  */
 export type RowMenuItem = {
   label: string;
   /** 按不下去的理由；`null` 是能按。 */
   blocked: string | null;
   act: () => void;
+  /** 几档里选一档的那种（章节状态，CHAPTERSTATE）：现在是这一档就在字前面打一个勾（`menuitemradio`）。不给是普通的一项。 */
+  checked?: boolean;
 };
 
 export type RowMenuState = { x: number; y: number } | null;
@@ -60,21 +65,27 @@ export function RowMenu({ label, at, items, onClose }: { label: string; at: { x:
       aria-label={label}
       data-row-menu=""
       style={{ left: at.x, top: at.y }}
-      className={`fixed ${LAYER.popup} w-36 rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}
+      className={`fixed ${LAYER.popup} w-max min-w-36 max-w-72 rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}
     >
       {items.map((item) => (
         <button
           key={item.label}
           type="button"
-          role="menuitem"
+          role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+          aria-checked={item.checked}
           disabled={item.blocked !== null}
           title={item.blocked ?? undefined}
           onClick={() => {
             onClose();
             item.act();
           }}
-          className="block w-full rounded-lg px-3 py-1.5 text-left text-[13px] text-(color:--c-514840) transition hover:bg-(color:--c-f2ede5) disabled:cursor-default disabled:text-(color:--c-b5aca2) disabled:hover:bg-transparent"
+          className="block w-full whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-[13px] text-(color:--c-514840) transition hover:bg-(color:--c-f2ede5) disabled:cursor-default disabled:text-(color:--c-b5aca2) disabled:hover:bg-transparent"
         >
+          {item.checked !== undefined && (
+            <span aria-hidden className="mr-1.5 inline-block w-3 text-center">
+              {item.checked ? "✓" : ""}
+            </span>
+          )}
           {item.label}
         </button>
       ))}

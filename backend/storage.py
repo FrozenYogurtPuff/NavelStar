@@ -24,7 +24,7 @@ from .aggregate import aggregate_assembler
 from .rule_scopes import rule_scope
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 14
+CURRENT_SCHEMA_VERSION = 15
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -440,6 +440,54 @@ def _migration_14(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (14, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+# 章节状态（CHAPTERSTATE，作者 12-22「全部修改。」清单第 23 条）：草稿 / 定稿 / 已发布三档，缺省草稿。只是一个标记，不锁正文、不拦任何修改。
+CHAPTER_STATUSES = ("draft", "final", "published")
+DEFAULT_CHAPTER_STATUS = "draft"
+CHAPTER_STATUS_TABLE = "chapter_status"
+# 屏幕上那个字（同前端 `chapterStatus.ts` 的 `CHAPTER_STATUS_LABEL`）：历史比较、给 AI 看的章列表用这一份。
+CHAPTER_STATUS_LABEL = {"draft": "草稿", "final": "定稿", "published": "已发布"}
+
+
+def _migration_15(conn: sqlite3.Connection) -> None:
+    """章节状态（CHAPTERSTATE 第 1 节）：**只加一张表 `chapter_status`**，别的表一个字节不动。
+
+    一行 = 一章不是草稿：`chapter_id` → `final` / `published`；没有那一行就是草稿（缺省）。旧书升上来一行都没有，每一章都是草稿，
+    读出来和原来只多一格 `status: "draft"`。重跑是空操作（`IF NOT EXISTS`）。
+
+    **故意不挂到 `chapter` 上**（不加列、不加外键、删章不连带删）：一章被删掉、合并掉以后，凡是照原 id 把它插回来的路——撤回删除（墓碑）、
+    撤销合章、撤回 AI 的合章 / 删章、历史里单条找回——状态都自己跟着回来，不用每一条路各记一份；~~`chapter` 上加一列 `status`~~：那几条路
+    插回来的那一行都只写它们认识的那几格（`ChapterRow` 合同、采纳记录里存的行），状态会掉回草稿，要改合同和存下的旧记录。
+    代价是删掉的章留下一行没人用的（几十个字节）：拆章出来的新章是新 id，照样是草稿。
+    """
+    statuses = ",".join(f"'{status}'" for status in CHAPTER_STATUSES if status != DEFAULT_CHAPTER_STATUS)
+    conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {CHAPTER_STATUS_TABLE} (
+          chapter_id TEXT PRIMARY KEY CHECK(chapter_id <> ''),
+          status TEXT NOT NULL CHECK(status IN ({statuses}))
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (15, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
+def chapter_statuses(conn: sqlite3.Connection) -> dict[str, str]:
+    """每一章的状态里不是草稿的那几章（`chapter_id` → 状态）；表还没有（升级前的库、历史里的旧存档）就是全是草稿。只 SELECT。"""
+    if not _has_table(conn, CHAPTER_STATUS_TABLE):
+        return {}
+    return {str(row[0]): str(row[1]) for row in conn.execute(f"SELECT chapter_id, status FROM {CHAPTER_STATUS_TABLE}")}
+
+
+def write_chapter_status(conn: sqlite3.Connection, chapter_id: str, status: str) -> None:
+    """记一章的状态：草稿就是删掉那一行，别的两档写那一行。调用方自己开事务、核过 `status` 和这一章在。"""
+    if status == DEFAULT_CHAPTER_STATUS:
+        conn.execute(f"DELETE FROM {CHAPTER_STATUS_TABLE} WHERE chapter_id=?", (chapter_id,))
+    else:
+        conn.execute(
+            f"INSERT INTO {CHAPTER_STATUS_TABLE}(chapter_id, status) VALUES(?,?) "
+            "ON CONFLICT(chapter_id) DO UPDATE SET status=excluded.status",
+            (chapter_id, status),
+        )
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -513,6 +561,7 @@ MIGRATIONS: dict[int, Migration] = {
     12: _migration_12,
     13: _migration_13,
     14: _migration_14,
+    15: _migration_15,
 }
 
 
@@ -854,6 +903,9 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 item.get("outline", ""),
             ),
         )
+        # 章节状态（迁移 15）：种子里写了不是草稿的才记；老版本的库（迁移测试拿老种子种）没有那张表，就不记。
+        if item.get("status", DEFAULT_CHAPTER_STATUS) != DEFAULT_CHAPTER_STATUS and _has_table(conn, CHAPTER_STATUS_TABLE):
+            write_chapter_status(conn, item["id"], item["status"])
         for j, beat in enumerate(item.get("beats", [])):
             rng = beat.get("range")
             conn.execute(
@@ -1191,6 +1243,7 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
             "ORDER BY (v.position IS NULL), v.position, c.position, c.id"
         )
     )
+    statuses = chapter_statuses(conn)
     beat_by_chapter: dict[str, list[dict[str, Any]]] = {}
     for b in _rows(conn, "beat", "chapter_id, position"):
         beat_by_chapter.setdefault(b["chapter_id"], []).append(
@@ -1219,6 +1272,8 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
                 "wordCount": manuscript_character_count(c["text"]),
                 "version": c["version"],
                 "timePointId": c["time_point_id"],
+                # 章节状态（CHAPTERSTATE）：`chapter_status` 里没有这一章就是草稿（`_migration_15`）。
+                "status": statuses.get(c["id"], DEFAULT_CHAPTER_STATUS),
                 "beats": beat_by_chapter.get(c["id"], []),
                 "text": c["text"],
             }

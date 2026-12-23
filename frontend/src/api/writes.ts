@@ -1295,6 +1295,7 @@ const HISTORY_FIELDS: Record<HistoryFieldName, true> = {
   fields: true,
   template: true,
   scope: true,
+  status: true,
 };
 
 const SUMMARY_STATUSES: Record<HistorySummary["status"], true> = {
@@ -2311,6 +2312,15 @@ export function relocateChapter(
   body: ChapterLocationBody,
 ): Promise<WriteResult> {
   return send(`/chapters/${id(chapterId)}/location`, "PUT", body);
+}
+
+export type ChapterStatusesBody = Body<"put_chapter_statuses_chapters_status_put">;
+
+/**
+ * 改几章的状态（CHAPTERSTATE：草稿 / 定稿 / 已发布）：几章一起改是一笔，每一章各给一档（撤销时各回各的）。有一章不在 404、一章都不写。
+ */
+export function setChapterStatuses(body: ChapterStatusesBody): Promise<WriteResult> {
+  return send("/chapters/status", "PUT", body);
 }
 
 export type ChapterSplitBody =

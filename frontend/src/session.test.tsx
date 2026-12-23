@@ -1549,7 +1549,7 @@ describe("SessionProvider · 第 6 批拆合采纳与撤回的冻结区分（ado
           wordCount: 3,
           version: 0,
           outline: "",
-          timePointId: null,
+          timePointId: null, status: "draft",
           beats: [],
         },
         ...book.chapters

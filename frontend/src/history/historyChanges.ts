@@ -93,6 +93,8 @@ const FIELD_WORD: Record<HistoryFieldName, string> = {
   fields: "字段",
   template: "正文模板",
   scope: "适用范围",
+  // 章节状态（CHAPTERSTATE）：值是后端换好的那个字（草稿 / 定稿 / 已发布）。
+  status: "状态",
 };
 
 /**

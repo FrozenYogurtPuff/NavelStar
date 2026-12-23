@@ -707,7 +707,7 @@ function changeSentences(): string[] {
     "title", "text", "outline", "timePointId", "color", "range", "body", "description", "type", "value", "aliases",
     "existsFrom", "existsUntil", "snapshots", "aId", "bId", "directed", "useWhen", "enabled", "textRefs", "location", "order",
     // EXP-BATCH3 单 12 · T7：字段值、字段表 / 节点模板、正文模板、适用范围。
-    "fieldValues", "fields", "template", "scope",
+    "fieldValues", "fields", "template", "scope", "status",
   ] as const;
   const comparison: HistoryComparison = {
     from: "a",

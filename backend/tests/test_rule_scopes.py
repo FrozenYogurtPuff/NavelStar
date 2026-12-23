@@ -60,11 +60,12 @@ def _as_version_13(package: Path, rules: list[tuple[str, str]]) -> None:
 
 
 def test_an_old_book_upgrades_with_every_rule_applying_everywhere(seeded: Path) -> None:
-    assert CURRENT_SCHEMA_VERSION == 14
+    # 第 15 版（章节状态）之后这里升到的是最新那一版；钉的是第 14 版这一列。
+    assert CURRENT_SCHEMA_VERSION >= 14
     _as_version_13(seeded, [("old-1", "旧书里的一条。"), ("old-2", "旧书里的另一条。")])
     work = load_work(seeded)
     with closing(sqlite3.connect(seeded / "work.sqlite3")) as conn:
-        assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == 14
+        assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == CURRENT_SCHEMA_VERSION
         assert "scope" in {row[1] for row in conn.execute("PRAGMA table_info(writing_rule)")}
     assert [(rule["id"], rule["scope"]) for rule in work["writingRules"]] == [("old-1", []), ("old-2", [])]
     # 开场清单那一段和加这一格之前一字不差：没有 scope / brief，badge 是空的，哪一页都一样（变异点：迁移把旧守则改成某一档，这里红）。

@@ -15,6 +15,7 @@ import {
   useState,
   useSyncExternalStore,
   type Dispatch,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -212,6 +213,8 @@ import { useSearchHotkeyPause } from "../searchHotkey";
 import { imeComposing } from "../ime";
 import { ChapterNameField } from "./NameField";
 import { RowMenu, useRowMenu } from "./RowMenu";
+import { ChapterStatusMark, ChapterStatusPicker } from "./ChapterStatusMark";
+import { chapterMenuItems } from "./chapterMenu";
 import { useStructureEdits, volumeMenuItems } from "./structureEdits";
 import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
@@ -707,6 +710,8 @@ type TreeRowCtx = {
     toggleLock: (target: LockTarget) => void;
     /** 多选开着时行前那个勾（`useListSelection.pick`，BATCHDELETE 第 4 步）。 */
     pick: (ids: readonly string[], checked: boolean, shift: boolean) => void;
+    /** 右键一章：章节状态那张菜单（CHAPTERSTATE；多选着、这一章勾着时改勾着的全部）。 */
+    menu: (id: string, event: ReactMouseEvent) => void;
   };
   layers: readonly LiveLayer[];
   previewSide: LivePreviewSide;
@@ -777,6 +782,7 @@ const ChapterRow = memo(function ChapterRow({
     <div data-tree-row={item.id} data-chapter-block={item.id} className={dragging ? "opacity-40" : undefined}>
       <div
         data-chapter-row=""
+        onContextMenu={(event) => ctx.acts.menu(item.id, event)}
         data-live-mark={mark?.of}
         // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
         data-live-faint={mark?.faint ? "" : undefined}
@@ -901,8 +907,13 @@ const ChapterRow = memo(function ChapterRow({
               它的正中落进了那一摞里——「点章名」点到的是合章那一颗（e2e 点章名点的就是正中：author-split-merge 点空章「对质」红在这儿，
               auto-stop、adopt-on-backend-auto 也点「对质」）。点的地方本来就在整行那一颗按钮里，收窄的只是这一格的盒子：切章、行高、截断都不变。
             */}
+            {/*
+              章节状态的记号（CHAPTERSTATE，`ChapterStatusMark`）跟在名字后面、和名字一起贴着字收窄：名字长了先截名字，记号留着；不挤字数、不盖锁（那两样在行的另一头）。
+              草稿不画，这一格就和原来一模一样。
+            */}
+            <span className="flex min-w-0 max-w-full items-center gap-1 self-start">
             <span
-              className={`max-w-full self-start truncate text-[13.5px] ${
+              className={`min-w-0 truncate text-[13.5px] ${
                 current
                   ? "font-semibold text-(color:--c-38332e)"
                   : "text-(color:--c-4d4540)"
@@ -915,6 +926,8 @@ const ChapterRow = memo(function ChapterRow({
                 mark={mark}
                 title={name || UNNAMED_CHAPTER}
               />
+            </span>
+            <ChapterStatusMark status={item.status} />
             </span>
             <OutlinePreview outline={item.outline} subject={item.id} layers={ctx.layers} side={ctx.previewSide} />
           </span>
@@ -1125,6 +1138,9 @@ function StructureTree({
   const edits = useStructureEdits();
   const volumeMenu = useRowMenu();
   const [volumeMenuId, setVolumeMenuId] = useState<string | null>(null);
+  // 章那一行右键（CHAPTERSTATE）：改状态那张菜单，`chapterMenuIds` 是这一次要改的那几章（多选着、右键的那一章勾着时是勾着的全部）。
+  const chapterMenu = useRowMenu();
+  const [chapterMenuIds, setChapterMenuIds] = useState<readonly string[]>([]);
   const [renamingVolumeId, setRenamingVolumeId] = useState<string | null>(null);
   const [volumeDraft, setVolumeDraft] = useState("");
   const volumeNameRef = useRef<HTMLInputElement>(null);
@@ -1466,6 +1482,12 @@ function StructureTree({
       void deleteWithUndoAsync(label, async (option) => (await session.deleteChapter(id, (impact) => confirmDeleteChapter(label, impact), option)) === true);
     },
     pick: (ids: readonly string[], checked: boolean, shift: boolean) => selection.pick(ids, checked, shift),
+    menu: (id: string, event: ReactMouseEvent) => {
+      // 刚拖完松手那一下不算；多选开着、这一章勾着：改勾着的全部（照树上的先后），不然只改右键的这一章（同访达）。
+      const ids = selection.on && selection.picked.has(id) ? pickOrder.filter((one) => selection.picked.has(one)) : [id];
+      setChapterMenuIds(ids);
+      chapterMenu.open(event);
+    },
     // 同 `LockToggle` 的那一下：看历史修改时按不下去；照点下去那一刻最新的书算锁着没有。
     toggleLock: (target: LockTarget) => {
       if (rowLockBlocked !== null) return;
@@ -1530,6 +1552,7 @@ function StructureTree({
         remove: (id) => rowActsRef.current.remove(id),
         toggleLock: (target) => rowActsRef.current.toggleLock(target),
         pick: (ids, checked, shift) => rowActsRef.current.pick(ids, checked, shift),
+        menu: (id, event) => rowActsRef.current.menu(id, event),
       },
       layers: liveLayers,
       previewSide: rowPreviewSide,
@@ -1544,8 +1567,17 @@ function StructureTree({
   );
 
   const menuVolume = volumeMenuId === null ? undefined : session.planWork.volumes.find((one) => one.id === volumeMenuId);
+  const menuChapters = chapterMenuIds.flatMap((id) => session.planWork.chapters.filter((one) => one.id === id));
   return (
     <TreeRowContext.Provider value={rowCtx}>
+    {chapterMenu.menu !== null && menuChapters.length > 0 && (
+      <RowMenu
+        label={menuChapters.length === 1 ? `「${modelChapterLabel(session.planWork, menuChapters[0].id)}」的菜单` : `已选 ${menuChapters.length} 章的菜单`}
+        at={chapterMenu.menu}
+        onClose={chapterMenu.close}
+        items={chapterMenuItems(edits, menuChapters)}
+      />
+    )}
     {volumeMenu.menu !== null && menuVolume !== undefined && (
       <RowMenu
         label={`「${menuVolume.title}」的菜单`}
@@ -7919,6 +7951,8 @@ export function WriteSurface() {
                     <span>第{chapterNumber}章</span>
                   </>
                 )}
+                {/* 章节状态（CHAPTERSTATE）：这一行末尾一颗，点开改；预览提议、看历史修改时不给（那时看的不是作者自己的稿子）。 */}
+                {!previewing && <ChapterStatusPicker chapter={chapter} />}
               </div>
               <div className="mt-0.5 flex items-baseline justify-between gap-5">
                 {/*

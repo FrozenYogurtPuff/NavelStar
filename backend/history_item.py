@@ -76,10 +76,13 @@ from .history_compare import (
 )
 from .storage import (
     CURRENT_SCHEMA_VERSION,
+    DEFAULT_CHAPTER_STATUS,
     NotFoundError,
+    chapter_statuses,
     migrate_connection,
     new_ulid,
     open_package,
+    write_chapter_status,
 )
 
 Key = tuple[str, str]
@@ -265,6 +268,8 @@ class _Raw:
     before: list[str] = field(default_factory=list)
     children: dict[str, list[Row]] = field(default_factory=dict)
     chapter_text: str | None = None
+    # 章节状态（CHAPTERSTATE）：那一份里这一章是哪一档（`chapter_status` 表里，不在章那一行上）；拿回一章时跟着回。
+    chapter_status: str = DEFAULT_CHAPTER_STATUS
 
 
 def _read_raw(snap: sqlite3.Connection, kind: str, item_id: str) -> _Raw | None:
@@ -288,6 +293,7 @@ def _read_raw(snap: sqlite3.Connection, kind: str, item_id: str) -> _Raw | None:
         raw.before = list(reversed(siblings[: siblings.index(str(row["id"]))]))
     if kind == "chapter":
         raw.children["beats"] = _rows(snap, "SELECT * FROM beat WHERE chapter_id = ? ORDER BY position, id", (item_id,))
+        raw.chapter_status = chapter_statuses(snap).get(item_id, DEFAULT_CHAPTER_STATUS)
     elif kind == "beat":
         text = snap.execute("SELECT text FROM chapter WHERE id = ?", (row["chapter_id"],)).fetchone()
         raw.chapter_text = None if text is None else str(text[0])
@@ -560,6 +566,8 @@ def _write_chapter(conn: sqlite3.Connection, raw: _Raw, unplaced: list[str]) -> 
             conn.execute("UPDATE beat SET range_start = ?, range_end = ?, tail_following = ? WHERE id = ?",
                          (None if span is None else span[0], None if span is None else span[1], int(tail), beat_id))
         unplaced.extend(beat.id for beat in now_beats if beat.range is not None and placed[beat.id][0] is None)
+    # 状态换回那一份里的那一档（换回、放回都一样；比对那一类比 `status`，`history_compare`）。
+    write_chapter_status(conn, chapter_id, raw.chapter_status)
     length = utf16_len(old_text)
     for beat in _rows(conn, "SELECT id, range_start, range_end FROM beat WHERE chapter_id = ?", (chapter_id,)):
         value = None if beat["range_start"] is None else {"start": int(beat["range_start"]), "end": int(beat["range_end"])}

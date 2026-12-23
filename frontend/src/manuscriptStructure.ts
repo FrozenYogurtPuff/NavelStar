@@ -1,4 +1,5 @@
 import type { components } from "./api/schema";
+import { rememberedStatus } from "./chapterStatus";
 import { insertChapterAt } from "./model";
 import { manuscriptCharacterCount } from "./manuscript";
 import type { Beat, Chapter, PlanNode, TextRef } from "./types";
@@ -408,6 +409,8 @@ export function landChapters(chapters: readonly Chapter[], prior: Structure | nu
         ...row,
         wordCount: manuscriptCharacterCount(row.text, 0, row.text.length),
         version: 0,
+        // 状态不在行上（CHAPTERSTATE）：按原 id 插回来的那一章照它最后一次见到的（后端那一边自己回来），拆出来的新章是草稿。
+        status: rememberedStatus(row.id),
         beats: beatsOfChapter(next, row.id),
       },
       next.siblings.indexOf(row.id),

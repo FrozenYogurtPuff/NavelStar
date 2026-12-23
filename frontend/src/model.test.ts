@@ -84,7 +84,7 @@ function chapter(overrides: Partial<Chapter> & { id: string }): Chapter {
     title: `章 ${overrides.id}`,
     wordCount: 0,
     version: 0,
-    timePointId: null,
+    timePointId: null, status: "draft",
     outline: "",
     beats: [],
     text: "",

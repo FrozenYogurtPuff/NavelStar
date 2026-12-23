@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Query
 from pydantic import Field
@@ -117,6 +117,17 @@ class VolumeOrder(StrictRequest):
 class ChapterPatch(StrictRequest):
     title: str | None = None
     base: TitleBase | None = Field(default=None, description=BASE_DESCRIPTION)
+
+
+class ChapterStatusItem(StrictRequest):
+    chapterId: str
+    status: Literal["draft", "final", "published"]
+
+
+class ChapterStatuses(StrictRequest):
+    """`PUT /chapters/status`：几章各改成哪一档（草稿 / 定稿 / 已发布，CHAPTERSTATE）。"""
+
+    statuses: list[ChapterStatusItem] = Field(min_length=1, max_length=10000)
 
 
 class BeatBody(StrictRequest):
@@ -264,6 +275,13 @@ def register(app: FastAPI) -> None:
         return update_chapter(
             str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
+
+    @app.put("/chapters/status", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
+    def put_chapter_statuses(body: ChapterStatuses, package: str | None = None) -> dict[str, Any]:
+        """章节状态（CHAPTERSTATE）：章树右键、正文抬头改的那一档，几章一起改是一笔。只是一个标记，不锁正文；有一章不在 404、一章都不写。
+        AI 和外面接进来的工具没有改它的路（读得到：章列表里带着）。"""
+        return _manuscript.set_chapter_statuses(str(selected_package(package)), [item.model_dump() for item in body.statuses])
 
     @app.put("/chapters/{chapter_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
     @takes_history_point

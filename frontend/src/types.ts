@@ -132,9 +132,17 @@ export type Chapter = {
    * 「纲目 · 不进时态投影」。
    */
   outline: string;
+  /**
+   * 章节状态（CHAPTERSTATE，作者 12-22 清单第 23 条）：草稿 / 定稿 / 已发布，缺省草稿。**只是一个标记**：不锁正文、不拦任何修改；章树上只有
+   * 不是草稿的才露一个小记号（`chapterStatus.ts`）。后端存在 `chapter_status` 表里（`storage._migration_15`），`GET /work` 每章都带。
+   */
+  status: ChapterStatus;
   beats: Beat[];
   text: string;
 };
+
+/** 章节状态那三档（同后端 `storage.CHAPTER_STATUSES`）。 */
+export type ChapterStatus = "draft" | "final" | "published";
 
 export type Volume = {
   id: string;

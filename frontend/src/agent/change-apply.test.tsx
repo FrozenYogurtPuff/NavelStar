@@ -604,7 +604,7 @@ function landOnBackend(book: Work, after: unknown): void {
       const found = book.chapters.find((one) => one.id === row.id);
       const fields = { volumeId: row.volumeId, position: row.position, title: row.title, text: row.text, outline: row.outline, timePointId: row.timePointId };
       if (found !== undefined) Object.assign(found, fields);
-      else book.chapters.push({ id: row.id, ...fields, wordCount: 0, version: 0, beats: [] });
+      else book.chapters.push({ id: row.id, ...fields, wordCount: 0, version: 0, status: "draft", beats: [] });
     }
     siblings.forEach((id, position) => {
       const found = book.chapters.find((one) => one.id === id);
@@ -1601,7 +1601,7 @@ describe("采纳 · 稿子那一族：新添一章", () => {
     ...work,
     chapters: [
       ...work.chapters.map((one) => (one.id === "c8" ? { ...one, position: 2 } : one)),
-      { id: "c9", volumeId: "v2", position: 1, title: "过渡", text: "夜里没有人说话。", wordCount: 8, version: 1, outline: "把南市那条线收一收。", beats: [], timePointId: null },
+      { id: "c9", volumeId: "v2", position: 1, title: "过渡", text: "夜里没有人说话。", wordCount: 8, version: 1, outline: "把南市那条线收一收。", beats: [], timePointId: null , status: "draft"},
     ],
   };
 
@@ -3672,6 +3672,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
       wordCount: 0,
       version: 0,
       timePointId: null,
+      status: "draft" as const,
       outline: "",
       beats: [],
       text: "",
@@ -5731,15 +5732,15 @@ describe("采纳 · 同一个锚点后面挂着两条新添一章（EXP-BATCH4 P
       ...work,
       chapters: [
         ...work.chapters.map((one) => (one.id === "c8" ? { ...one, position: 2 } : one)),
-        { id: "c9", volumeId: "v2", position: 1, title: "甲", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null },
+        { id: "c9", volumeId: "v2", position: 1, title: "甲", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null , status: "draft"},
       ],
     };
     const withBoth: Work = {
       ...work,
       chapters: [
         ...work.chapters.map((one) => (one.id === "c8" ? { ...one, position: 3 } : one)),
-        { id: "c9", volumeId: "v2", position: 1, title: "甲", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null },
-        { id: "c10", volumeId: "v2", position: 2, title: "乙", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null },
+        { id: "c9", volumeId: "v2", position: 1, title: "甲", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null , status: "draft"},
+        { id: "c10", volumeId: "v2", position: 2, title: "乙", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null , status: "draft"},
       ],
     };
     const wire = openChangeList([add("i1", "c9", "甲", 0), add("i2", "c10", "乙", 1)], {

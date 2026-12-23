@@ -7,7 +7,7 @@
 | 类（kind） | 表 | 比哪几格 | 名字 |
 |---|---|---|---|
 | `work` 作品名 | `work` | `title` | 作品名 |
-| `chapter` 正文 | `chapter` | `title`、`text`、`timePointId`、位置（换卷）、顺序（同卷里的先后） | 章名（另带 `number`：全书第几章） |
+| `chapter` 正文 | `chapter` + `chapter_status` | `title`、`text`、`timePointId`、`status`（草稿 / 定稿 / 已发布，CHAPTERSTATE）、位置（换卷）、顺序（同卷里的先后） | 章名（另带 `number`：全书第几章） |
 | `volume` 卷 | `volume` | `title`、`outline`（卷纲）、顺序 | 卷名 |
 | `chapterOutline` 章纲 | `chapter.outline` | `outline`（空 = 没有章纲：写了第一笔算新增，清空算删掉） | 章名 |
 | `beat` 节拍 | `beat` | `title`、`color`、`range`（锚在正文上，见下）、位置（换章） | 节拍名 |
@@ -63,9 +63,12 @@ from typing import Any, Literal
 from .field_templates import FIELD_TYPE_WORDS, is_empty, loads, loads_values, value_text
 from .rule_scopes import RULE_SCOPES, scope_label
 from .storage import (
+    CHAPTER_STATUS_LABEL,
     CURRENT_SCHEMA_VERSION,
+    DEFAULT_CHAPTER_STATUS,
     NotFoundError,
     PackageError,
+    chapter_statuses,
     migrate_connection,
     note_folder_sort_key,
     open_package,
@@ -124,6 +127,7 @@ HistoryField = Literal[
     "fields",
     "template",
     "scope",
+    "status",
 ]
 ChangeKind = Literal["added", "deleted", "changed"]
 
@@ -147,7 +151,7 @@ KINDS: tuple[HistoryKind, ...] = (
 )
 FIELDS: dict[HistoryKind, tuple[HistoryField, ...]] = {
     "work": ("title",),
-    "chapter": ("title", "text", "timePointId", "location", "order"),
+    "chapter": ("title", "text", "timePointId", "status", "location", "order"),
     "volume": ("title", "outline", "order"),
     "chapterOutline": ("outline",),
     "beat": ("title", "color", "range", "location"),
@@ -350,13 +354,17 @@ def read_state(conn: sqlite3.Connection) -> BookState:
     ordered_chapters = sorted(chapters, key=narrative)
     chapter_numbers = {str(row[0]): index + 1 for index, row in enumerate(ordered_chapters)}
     names["chapter"] = {str(row[0]): str(row[3]) for row in chapters}
+    # 章节状态（CHAPTERSTATE）：比的是存下的那一档，给作者看的是屏幕上那个字（`Item.shown`）。
+    statuses = chapter_statuses(conn)
     for row in chapters:
         chapter_id = str(row[0])
         number = chapter_numbers[chapter_id]
+        status = statuses.get(chapter_id, DEFAULT_CHAPTER_STATUS)
         items["chapter"][chapter_id] = Item(
             chapter_id, str(row[3]),
-            {"title": str(row[3]), "text": str(row[4]), "timePointId": row[6]},
+            {"title": str(row[3]), "text": str(row[4]), "timePointId": row[6], "status": status},
             group=("volume", row[1]), rank=(int(row[2]), chapter_id), sort=(number,), number=number,
+            shown={"status": CHAPTER_STATUS_LABEL.get(status, status)},
         )
         if str(row[5]):
             items["chapterOutline"][chapter_id] = Item(

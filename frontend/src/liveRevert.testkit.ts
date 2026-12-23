@@ -171,6 +171,7 @@ function withChapters(book: Work, after: ChapterStructure, replaced: readonly st
     text: row.text,
     outline: row.outline,
     timePointId: row.timePointId,
+    status: "draft" as const,
     wordCount: manuscriptCharacterCount(row.text, 0, row.text.length),
     version: 4,
     beats: after.beats.filter((beat) => beat.chapterId === row.id).map(beatOf),

@@ -242,7 +242,7 @@ function stubBackend(options: { proposeChapterOnFirst?: boolean; live?: boolean 
               version: 1,
               outline: "写他第一次巡夜",
               beats: [],
-              timePointId: null,
+              timePointId: null, status: "draft",
             },
           ],
         };

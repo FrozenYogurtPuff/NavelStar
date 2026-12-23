@@ -1296,7 +1296,7 @@ describe("第 3 批二十类整格改字：卡上「应用」「撤回」全部�
       volumes: [{ id: "v1", position: 0, title: "第一卷", outline: "" }],
       chapters: [
         {
-          id: "c1", volumeId: "v1", position: 0, title: "雨夜", wordCount: 6, version: 1, timePointId: null, outline: "", text: "雨下了一夜。",
+          id: "c1", volumeId: "v1", position: 0, title: "雨夜", wordCount: 6, version: 1, timePointId: null, status: "draft", outline: "", text: "雨下了一夜。",
           beats: [{ id: "b1", position: 0, title: "等信", range: null, color: "", tailFollowing: false }],
         },
       ],
@@ -1539,13 +1539,13 @@ describe("第 5 批二十一类（挪动 / 设置 / 删除转墓碑）：卡上�
       ],
       chapters: [
         {
-          id: "c1", volumeId: "v1", position: 0, title: "雨夜", wordCount: 10, version: 1, timePointId: null, outline: "", text: "雨下了一夜，天亮了。",
+          id: "c1", volumeId: "v1", position: 0, title: "雨夜", wordCount: 10, version: 1, timePointId: null, status: "draft", outline: "", text: "雨下了一夜，天亮了。",
           beats: [
             { id: "b1", position: 0, title: "等信", range: { start: 0, end: 6 }, color: "", tailFollowing: false },
             { id: "b2", position: 1, title: "拆信", range: { start: 6, end: 10 }, color: "", tailFollowing: false },
           ],
         },
-        { id: "c2", volumeId: "v1", position: 1, title: "渡口", wordCount: 5, version: 1, timePointId: null, outline: "", text: "船到渡口。", beats: [] },
+        { id: "c2", volumeId: "v1", position: 1, title: "渡口", wordCount: 5, version: 1, timePointId: null, status: "draft", outline: "", text: "船到渡口。", beats: [] },
       ],
       timeNodes: [
         { id: "tf1", parentId: null, position: 0, kind: "folder", title: "春", description: "" },
@@ -1861,7 +1861,7 @@ describe("第 6 批 4 类结构拆合：点「应用」「撤回」一律走后�
         wordCount: 12,
         version: 1,
         outline: "",
-        timePointId: null,
+        timePointId: null, status: "draft",
         beats: [
           { id: "b1", position: 0, title: "雨夜", range: { start: 0, end: 6 }, color: "", tailFollowing: false },
           { id: "b2", position: 1, title: "天亮", range: { start: 8, end: 14 }, color: "", tailFollowing: false },
@@ -1876,7 +1876,7 @@ describe("第 6 批 4 类结构拆合：点「应用」「撤回」一律走后�
         wordCount: 6,
         version: 1,
         outline: "",
-        timePointId: null,
+        timePointId: null, status: "draft",
         beats: [{ id: "b3", position: 0, title: "城门", range: { start: 0, end: 6 }, color: "", tailFollowing: false }],
       },
     ],
@@ -1937,7 +1937,7 @@ describe("第 6 批 4 类结构拆合：点「应用」「撤回」一律走后�
             wordCount: ch.text.length,
             version: 1,
             outline: ch.outline,
-            timePointId: ch.timePointId,
+            timePointId: ch.timePointId, status: "draft" as const,
             beats: splitAfter.beats
               .filter((b) => b.chapterId === ch.id)
               .map((b) => ({
