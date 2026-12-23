@@ -124,6 +124,8 @@ export function ManuscriptExportDialog({
                     <label className="flex items-center gap-2.5 rounded-md px-2 py-1 hover:bg-(color:--c-f5f1eb)">
                       <input
                         type="checkbox"
+                        /* 同别处的勾选框那一档强调色（`TextSettings`、`AppearancePanel`），不用系统蓝（CONTROL 12-23 看 EXPORTUSE 截图）。 */
+                        className="h-3.5 w-3.5 cursor-pointer accent-(color:--c-b87819)"
                         checked={choice.volumeIds.includes(volume.id)}
                         onChange={(event) => {
                           const on = event.target.checked;
@@ -151,7 +153,7 @@ export function ManuscriptExportDialog({
                     setStartText(event.target.value);
                     set({ start: number(event.target.value) });
                   }}
-                  className="w-16 rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-center tabular-nums"
+                  className="w-16 rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-center tabular-nums outline-none focus:border-(color:--c-c69745)"
                 />
                 <span>章 到 第</span>
                 <input
@@ -162,7 +164,7 @@ export function ManuscriptExportDialog({
                     setEndText(event.target.value);
                     set({ end: number(event.target.value) });
                   }}
-                  className="w-16 rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-center tabular-nums"
+                  className="w-16 rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-center tabular-nums outline-none focus:border-(color:--c-c69745)"
                 />
                 <span>章</span>
                 <span className="ml-1 text-[12px] text-(color:--c-a09585)">共 {chapterCount} 章</span>
