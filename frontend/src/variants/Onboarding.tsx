@@ -126,7 +126,7 @@ export const CHRONOLOGY_NO_STORY_LINES = "还没有故事线。先到「故事�
  * 一个卷也没有、一章也没有时那一句。大纲（`VolumesWorkbench`）和时序图「全书章序」说的是同一件事，**只有这一份**：
  * 两处各写一遍，哪天改了一处，作者在两页之间看见两种说法。
  */
-export const NO_VOLUMES_OR_CHAPTERS_YET = "这个包还没有卷，也还没有章。先去创作页左边那棵树里建第一章。";
+export const NO_VOLUMES_OR_CHAPTERS_YET = "这本书还没有卷，也还没有章。先去创作页左边那棵树里建第一章。";
 
 /**
  * 时间轴左边那一列，一个时间点（连文件夹）都没有时的那一句。**不是**「没有符合的时间点。」——那句说的是「有，被筛掉了」，

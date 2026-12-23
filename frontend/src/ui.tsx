@@ -4,6 +4,7 @@ const glyphs: Record<string, string> = {
   book: "▥",
   write: "✎",
   plan: "⌘",
+  // 放大镜、齿轮、时钟、文件四个 12-23 起画出来（`drawnGlyphs`，UIPOLISH 2），这里的字只在画的那一张缺了时兜底。
   search: "⌕",
   settings: "⚙",
   plus: "+",
@@ -79,6 +80,93 @@ const glyphs: Record<string, string> = {
  * 走字号和颜色，站在 ✎ ⌘ 旁边笔画粗细差不多。
  */
 const drawnGlyphs: Record<string, ReactNode> = {
+  /*
+   * 放大镜、齿轮、时钟、文件、回到此刻（通读清单 12-22 第 15 条，单子 UIPOLISH 2）：~~`⌕` `⚙` `◷` `▤` `⟳` 五个字符~~——字体里本来就画得小，
+   * 同一个字号下墨只占框的一半上下（`shots/30-toolbar.png`、`33-plan.png`），看不清。改成画的，规格同这一族（viewBox 16、stroke 1.4、圆头圆角、
+   * `1em` 见方），图形占满同样大小的框：放大镜、钟面、文件都画到 2–14 那一圈，同旁边图标栏那几颗。名字照旧（`search` / `settings` / `clock` /
+   * `file`，画的排在字的前面，`Glyph` 先找这一张），用到它们的地方不用改；`refresh` 是新起的，给原来裸写 `⟳` 的那两处（时间轴「此刻」、时间轨「回到此刻」）。
+   * 时钟和图标栏「历史」（`railHistory`）分得开：历史那一颗带逆时针箭头、钟面开口；这一颗是整圈钟面。
+   */
+  search: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="search" className="h-[1em] w-[1em]">
+      <circle cx="7" cy="7" r="4.6" />
+      <path d="M10.4 10.4l3.4 3.4" />
+    </svg>
+  ),
+  settings: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="settings" className="h-[1em] w-[1em]">
+      <path d="M6.26 3.64 6.67 1.74h2.66l.41 1.9 1.17.67 1.84-.6 1.34 2.32-1.44 1.3v1.34l1.44 1.3-1.34 2.32-1.84-.6-1.17.67-.41 1.9H6.67l-.41-1.9-1.17-.67-1.84.6-1.34-2.32 1.44-1.3V7.33L1.91 6.03l1.34-2.32 1.84.6z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  ),
+  clock: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="clock" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.6V8l2.4 1.6" />
+    </svg>
+  ),
+  file: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="file" className="h-[1em] w-[1em]">
+      <rect x="2.8" y="2" width="10.4" height="12" rx="1.6" />
+      <path d="M5.4 5.6h5.2M5.4 8.2h5.2M5.4 10.8h3.2" />
+    </svg>
+  ),
+  refresh: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="refresh" className="h-[1em] w-[1em]">
+      <path d="M13.2 8A5.2 5.2 0 1 1 11.6 4.3" />
+      <path d="M13 1.9v2.8h-2.8" />
+    </svg>
+  ),
+  /*
+   * 又画掉七个（单子 UIPOLISH 返修 3）：~~`▥` `⌘` `⊙` `▱` `⌁` `☰` `✦`~~ 同样偏小。规格同上面这一族。名字照旧，用到它们的地方不用改。
+   * - `outline`（大纲那一类：章纲、卷卡）画成带圆点的三行，和浮窗目录那颗三道等长细线的 `menu` 分得开（`menu` 头上那一段说的就是这一件）。
+   * - `spark`：形状照旧是四角星，只是画出来（~~「✦ 那一颗仍旧是 ✦：那是作者在正文里认得的那个记号」~~——正文里那个 ✦ 小标记 2026-09-12 已经撤了）。
+   * - **`history` 的 ↺ 不动**：作者 11-16（exp EXP-BATCH34）点名用过它——「那个 ↺ 挪到了时间点那一行的最后……在箭头后面的一定距离后有 ↺」。
+   */
+  book: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="book" className="h-[1em] w-[1em]">
+      <rect x="3" y="2" width="10" height="12" rx="1.6" />
+      <path d="M5.6 2v12M7.8 5.4h3M7.8 8h3" />
+    </svg>
+  ),
+  plan: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="plan" className="h-[1em] w-[1em]">
+      <path d="M2.6 3.8h3.6M2.6 12.2h3.6M6.2 3.8v8.4M6.2 8h3.6" />
+      <circle cx="11.8" cy="8" r="1.8" />
+    </svg>
+  ),
+  target: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="target" className="h-[1em] w-[1em]">
+      <circle cx="8" cy="8" r="5.8" />
+      <circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  note: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="note" className="h-[1em] w-[1em]">
+      <path d="M3 3.6A1.6 1.6 0 0 1 4.6 2h6.8A1.6 1.6 0 0 1 13 3.6v6.6L9.2 14H4.6A1.6 1.6 0 0 1 3 12.4z" />
+      <path d="M13 10.2H10a.8.8 0 0 0-.8.8V14" />
+    </svg>
+  ),
+  link: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="link" className="h-[1em] w-[1em]">
+      <path d="M6.6 9.4l2.8-2.8" />
+      <path d="M7.6 4.4l1-1a2.6 2.6 0 0 1 3.7 3.7l-1 1" />
+      <path d="M8.4 11.6l-1 1a2.6 2.6 0 0 1-3.7-3.7l1-1" />
+    </svg>
+  ),
+  outline: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="outline" className="h-[1em] w-[1em]">
+      <path d="M6 4h7.4M6 8h7.4M6 12h7.4" />
+      <circle cx="3.2" cy="4" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="3.2" cy="8" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="3.2" cy="12" r=".9" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  spark: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="spark" className="h-[1em] w-[1em]">
+      <path d="M8 2.2c.5 3.3 2.5 5.3 5.8 5.8-3.3.5-5.3 2.5-5.8 5.8-.5-3.3-2.5-5.3-5.8-5.8 3.3-.5 5.3-2.5 5.8-5.8z" />
+    </svg>
+  ),
   /*
    * 最左边图标栏那十一个（作者 11-14 批的左侧导航，单子 order-left-rail；图形照 exp 原型 `proto-rail4.mjs` 的 `I` 那一段）：书架 左箭头、
    * 正文 笔、故事线 两条交织的线、大纲 缩进列表、时间轴 竖线两节点、时序图 坐标轴折线、设定卡 叠卡、参考资料 翻开的书、浮窗 两个叠窗、
@@ -709,6 +797,20 @@ export function Spinner() {
         …
       </span>
     </>
+  );
+}
+
+/**
+ * 一句以「◷ 」打头的字（上下文清单那一格时间「◷ 青绫抵司」，`contextList.ts` 的 `badge`）：打头那个字符画成钟（`clock`，UIPOLISH 2），后面照字。
+ * 数据里照旧带着 `◷`（发出去的、读屏标签里那一份不变），只有画的时候换。不以它打头的原样。
+ */
+export function ClockText({ text }: { text: string }) {
+  if (!text.startsWith("◷")) return <>{text}</>;
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <Glyph name="clock" />
+      {text.slice(1).trimStart()}
+    </span>
   );
 }
 

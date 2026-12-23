@@ -383,11 +383,11 @@ describe("卡上「应用」名单里的类：走后端那一趟", () => {
   it("有改动没存上（会话那一层没发出去）：卡上说等它存好再应用", async () => {
     const items = [item({ id: "i1" })];
     backend(items);
-    const { remote, calls } = hands(items, { answer: () => ({ sent: false, refusal: { why: "刚才的改动还没存进包里", wait: true } }) });
+    const { remote, calls } = hands(items, { answer: () => ({ sent: false, refusal: { why: "刚才的改动还没有保存", wait: true } }) });
     mount("i1", remote, calls);
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    expect(await screen.findByText("刚才的改动还没存进包里，等它存好再应用。")).toBeTruthy();
+    expect(await screen.findByText("刚才的改动还没有保存，等它存好再应用。")).toBeTruthy();
   });
 });
 

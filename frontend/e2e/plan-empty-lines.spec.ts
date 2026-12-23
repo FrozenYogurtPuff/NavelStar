@@ -52,7 +52,7 @@ test("空包的故事线视图：中间只有一句话、没有插入位 → 左
   world,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   await railItem(page, "故事线").click();
 
   // —— 空包：中间只有那一句；没有添节点的钮、没有大纲（~~「当前层」~~）、右边没有节点详情 ——

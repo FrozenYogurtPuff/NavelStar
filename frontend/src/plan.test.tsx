@@ -1023,7 +1023,7 @@ describe("计划树 · 失败之后屏幕不许撒谎", () => {
     await waitFor(() => expect(session().writeError).not.toBeNull());
 
     expect(idsOf(session, "l1", null)).toEqual(["n1", "n3", "n6"]);
-    expect(session().writeError).toContain("的新位置没能存进包里");
+    expect(session().writeError).toContain("的新位置没能保存");
   });
 
   it("删除没存住，整棵子树连同它的对应正文一起回来", async () => {

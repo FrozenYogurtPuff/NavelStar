@@ -213,7 +213,7 @@ function SearchPanel({ onDismiss }: { onDismiss: () => void }) {
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center gap-3 border-b border-(color:--c-e1d8ce) px-5 py-4">
-          <span className="text-xl text-(color:--c-a1968b)">⌕</span>
+          <Glyph name="search" className="text-xl text-(color:--c-a1968b)" />
           <input
             data-search-input=""
             value={query}
@@ -378,8 +378,10 @@ function HitRow<T extends ShownHit>({
           {hitFieldLabel(hit)}
         </span>
         {moment !== null && (
-          <span className="shrink-0 text-[11px] text-(color:--c-a2978d)">
-            ◷ {moment}
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-(color:--c-a2978d)">
+            {/* ~~`◷` 字符~~：画的（`clock`，UIPOLISH 2）。 */}
+            <Glyph name="clock" />
+            {moment}
           </span>
         )}
         {badge !== null && (

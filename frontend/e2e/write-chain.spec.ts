@@ -50,7 +50,7 @@ test("空包上起名、建线、建章、打字，四样都进了磁盘上的�
 
   // 空包的样子：结构树上摆着那三件事。先确认自己站在起点上——否则后面每一步都可能
   // 是在一个和空包无关的界面上做的。
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
 
   // ① 起名。顶栏那个书名点一下就改；空包的树里摆的是同一个控件，所以圈在 banner 里。
   await page.locator("[data-book-title-row]").getByRole("button", { name: "给作品起名" }).click();

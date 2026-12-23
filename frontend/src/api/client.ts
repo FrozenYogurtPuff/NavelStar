@@ -194,7 +194,7 @@ export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
           ok: false,
           failure: {
             kind: "package_not_found",
-            detail: detailOf(body, "服务启动时指定的包路径不存在。"),
+            detail: detailOf(body, "启动时指定的作品路径不存在。"),
           },
         };
       case 409:
@@ -208,7 +208,7 @@ export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
           ok: false,
           failure: {
             kind: "unsupported_schema",
-            detail: detailOf(body, "这个包的 schema 版本比本程序新。"),
+            detail: detailOf(body, "这本书是用更新的版本保存的，请先更新程序。"),
           },
         };
       case 502:
@@ -229,7 +229,7 @@ export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
           ok: false,
           failure: {
             kind: "invalid_package",
-            detail: detailOf(body, "这个包读不出来。"),
+            detail: detailOf(body, "这本书读不出来。"),
           },
         };
       default:

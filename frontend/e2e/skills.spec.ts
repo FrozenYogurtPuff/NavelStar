@@ -112,7 +112,7 @@ test("技能：放进文件夹 → 重新读取、外部那一类列出来 → �
   world,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   const settings = await openSkills(page);
 
   // —— 文件夹还没有：照样写路径（就是临时运行文件夹那一条），说一句「建一个就行」，**不替作者建** ——
@@ -209,7 +209,7 @@ test("技能：列出来之后磁盘上改坏了（422 后端那句原样上屏�
   putSkill(world, "fight-scenes", { "SKILL.md": FIGHT });
   putSkill(world, "dialogue", { "SKILL.md": DIALOGUE });
   await page.goto("/");
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   const settings = await openSkills(page);
   await showKind(settings, "外部技能");
   await expect(skillList(settings).getByRole("listitem")).toHaveText([/^打斗场面/, /^对话/]);
@@ -257,7 +257,7 @@ test("内置技能：来源写「内置」、能关能开、展开看得到参�
   putBuiltin(world, "开书构思", { "SKILL.md": OPENING, "refs/卖点.md": "一句话说清这本书凭什么好看。\n" });
   putBuiltin(world, "fight-scenes", { "SKILL.md": FIGHT_BUILTIN });
   await page.goto("/");
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   const settings = await openSkills(page);
 
   // —— 作者的技能文件夹还没有，内置的照样列出来（缺省就是「内置技能」那一类），来源写「内置」，不写 skills/… ——

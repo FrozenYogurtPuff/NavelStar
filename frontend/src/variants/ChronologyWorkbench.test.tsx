@@ -93,6 +93,19 @@ describe("chronology chart", () => {
     expect(columns()).toEqual(["1 沈砚入巡夜司", "2 青绫私信", "3 当众揭穿"]);
   });
 
+  /*
+    第一次进来展开到哪（UIPOLISH 7，`firstLookExpansion`）：夹具主线哪一层都不到 8 个点，停在点最多的那一层——就是根节点都收着那一层（展开以后父节点
+    自己那个时间点不再画，点反而少）。作者自己展开过的照旧记着：切走再切回来还是展开的。
+  */
+  it("keeps what the author opened: leaving the chart and coming back does not fold it again", () => {
+    openChart();
+    fireEvent.click(screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }));
+    expect(columns()).toContain("1.1 名册第三十七行");
+    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+    expect(columns()).toContain("1.1 名册第三十七行");
+  });
+
   it("hands an expanded node's column to its children", () => {
     openChart();
     fireEvent.click(

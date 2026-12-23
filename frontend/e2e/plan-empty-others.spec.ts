@@ -51,7 +51,7 @@ test("空包的时序图只有一句话 → 建一条线 → 时序图左栏（�
   world,
 }) => {
   await page.goto("/");
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   await pane(page, "故事计划").click();
 
   // —— 时序图，空包：只有那一句；没有选线下拉、没有两种排法、没有图例 ——

@@ -35,7 +35,7 @@ export const AUTO_SNAPSHOT_FAILED =
 /** 替身那一次出错、后端认不出是哪一类（`code` / `message` 都是 `null`）：说这一句，原文进「详情」。 */
 export const AUTO_STEP_UNKNOWN = "替身这一步没走成";
 /** 自动发的那一句没发出去（写入没存上）：圈子停在这里。 */
-export const AUTO_SEND_BLOCKED = "刚才的改动还没存进包里，下一步没有发出去";
+export const AUTO_SEND_BLOCKED = "刚才的改动还没有保存，下一步没有发出去";
 
 /** 气泡抬头：`AI 自动 · 第 2 步`。 */
 export function autoBubbleHead(step: number): string {

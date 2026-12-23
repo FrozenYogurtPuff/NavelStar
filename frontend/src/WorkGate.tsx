@@ -31,7 +31,7 @@ export function WorkLoading() {
   return (
     <GatePanel title="正在打开作品…">
       <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">
-        正在从本机服务读取项目包。
+        正在读取作品。
       </p>
     </GatePanel>
   );
@@ -45,25 +45,25 @@ function explain(failure: WorkLoadFailure): Explanation {
       return {
         // 同各处连不上那一句（`failureReason.ts` 的 `UNREACHABLE_REASON`，单 copy-pass B 段）：~~连不上本机服务~~
         title: "无法连接本机服务",
-        body: "作品在磁盘上的项目包里，要由本机服务读出来。现在没有服务在应答。",
+        body: "作品存在磁盘上，要由本机服务读出来。现在没有服务在应答。",
         // ~~在仓库根运行：python3 -m backend <你的包>.navelstar --port 8000~~ ——133-BE 之后包路径
         // 可以不给：不给就打开作品文件夹里上次选的那一部，一部都没选过就进作品选择主页。
         hint: "在仓库根运行：python3 -m backend --port 8000",
       };
     case "package_not_found":
       return {
-        title: "找不到那个项目包",
+        title: "找不到这本书",
         body: failure.detail,
-        hint: "服务启动时指定的路径不存在。打开包不会顺手创建包——请核对路径。",
+        hint: "服务启动时指定的路径不存在，请核对路径。",
       };
     case "unsupported_schema":
       return {
-        title: "这个包比本程序新",
+        title: "这本书是用更新的版本保存的，请先更新程序。",
         body: failure.detail,
-        hint: "它是更高版本的 NavelStar 写的。半懂不懂地读会损坏它，所以这里停下。请升级程序。",
+        hint: "用这个版本读它可能会把它弄坏，所以这里停下。",
       };
     case "invalid_package":
-      return { title: "这个包读不出来", body: failure.detail };
+      return { title: "这本书读不出来。", body: failure.detail };
     case "no_package_selected":
       // 正常走不到这里：`LoadedSessionProvider` 把这一支交给作品选择主页（`WorkHome`），不交给
       // 这一页。留一句真话，免得哪天有人把它接回这一页时屏幕上说的是别的事。

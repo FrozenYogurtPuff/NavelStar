@@ -349,6 +349,8 @@ describe("world page: the moment named in the shut box", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
     fireEvent.click(railButton("设定卡"));
+    // 没选过卡时缺省落在此刻已经登场的那一张（UIPOLISH 7），沈砚此刻算已经退场：作者自己点它。
+    fireEvent.click(document.querySelector<HTMLElement>('[data-setting-row="k1"]')!);
     const box = shutBox("此刻这个设定已经退场");
     expect(box).toHaveTextContent("退场时间是「未知时点」");
     expect(within(box).queryByRole("button")).toBeNull();

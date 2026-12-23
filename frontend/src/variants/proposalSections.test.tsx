@@ -6,7 +6,8 @@ import { work } from "../fixture";
 import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider } from "../session";
 import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
-import { sectionOf } from "./LiveProgressCard";
+import type { CardStatus } from "../statusWords";
+import { sectionHeadText, sectionOf } from "./LiveProgressCard";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -289,8 +290,32 @@ describe("提议列表按状态分段", () => {
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(popup()!.querySelector('[data-live-queue-row="x"] [data-live-queue-status]')).toHaveAttribute("data-live-queue-status", "failed"));
     // 第 1 条记成已采纳比第 2 条变成「失败」晚一拍（采纳那一趟还在路上）：等两样都到。
-    await waitFor(() => expect(heads()).toEqual(["已采纳 (1 条)", "待处理 (1 条)"]));
+    // 抬头把失败分开数，同顶上那一行「待处理 0 · 失败 1」对得上（UIPOLISH 7）。
+    await waitFor(() => expect(heads()).toEqual(["已采纳 (1 条)", "待处理 (0 条) · 失败 (1 条)"]));
     expect(rowsIn("pending")).toEqual(["x"]);
     expect(sectionOf("failed")).toBe("pending");
+  });
+});
+
+/**
+ * 待处理那一段的抬头（通读清单 12-22 之后的小项，单子 UIPOLISH 7）：顶上写「待处理 6 · 失败 10」，下面那一段从前写「待处理 (16 条)」，两个数对不上。
+ * 现在分开数；没有失败的不写后半截；别的段不受影响。
+ */
+describe("提议列表分段的抬头 · 待处理和失败分开数", () => {
+  const many = (pending: number, failed: number): CardStatus[] => [
+    ...Array.from({ length: pending }, () => "pending" as const),
+    ...Array.from({ length: failed }, () => "failed" as const),
+  ];
+  it("待处理 6、失败 10：「待处理 (6 条) · 失败 (10 条)」", () => {
+    expect(sectionHeadText("pending", many(6, 10))).toBe("待处理 (6 条) · 失败 (10 条)");
+  });
+  it("失败排在中间也照样分开数", () => {
+    expect(sectionHeadText("pending", ["failed", "pending", "failed", "pending", "pending"])).toBe("待处理 (3 条) · 失败 (2 条)");
+  });
+  it("没有失败：不写后半截", () => {
+    expect(sectionHeadText("pending", many(4, 0))).toBe("待处理 (4 条)");
+  });
+  it("别的段照旧：「已采纳 (12 条)」", () => {
+    expect(sectionHeadText("adopted", Array.from({ length: 12 }, () => "adopted" as const))).toBe("已采纳 (12 条)");
   });
 });

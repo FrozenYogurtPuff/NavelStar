@@ -29,7 +29,7 @@ test("空包：建第一章 → 左栏那一行改名 → 敲「序章」回车 
   });
 
   await page.goto("/");
-  await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+  await expect(page.getByText("这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   await page.getByRole("button", { name: "建第一章" }).click();
 
   // —— 点完那一刻：左栏那一行是章名框，正文抬头不跟着打开。——

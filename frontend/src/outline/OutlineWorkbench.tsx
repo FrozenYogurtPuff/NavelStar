@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -26,7 +27,7 @@ import { DIFF_SIDE, markClass } from "../diff";
 import { startAutoScroll } from "../dragAutoScroll";
 import { ulid } from "../ids";
 import { imeComposing } from "../ime";
-import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
+import { chapterHeading, chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { liveLockLead } from "../liveMode";
 import { useLiveLock, useSession, type WriteRefusal } from "../session";
 import { elsewhereStep } from "../bookReadOnly";
@@ -39,6 +40,10 @@ import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph } from "../ui";
 import { LockButton, LockToggle, lockLookOf } from "../variants/LockToggle";
+import { ChapterNameField } from "../variants/NameField";
+import { RowMenu, useRowMenu } from "../variants/RowMenu";
+import { useStructureEdits } from "../variants/structureEdits";
+import { claimUndoKey, runLatestUndo, useWorldUndo } from "../variants/worldUndo";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
@@ -270,8 +275,24 @@ function refsTag(work: Work, node: PlanNode): { text: string; full: string; deri
       ? chapterLabel(work, span.from.chapterId)
       : `${chapterLabel(work, span.from.chapterId)} – ${chapterLabel(work, span.to.chapterId)}`;
   const names = refs.spans.map(chapterOf);
-  const text = names.length > 1 ? `${names[0]} 等 ${names.length} 处` : names[0];
-  return { text, full: names.join("、"), derived: refs.derived };
+  return { text: refsShortText(work, refs.spans) ?? (names.length > 1 ? `${names[0]} 等 ${names.length} 处` : names[0]), full: names.join("、"), derived: refs.derived };
+}
+
+/**
+ * 对应正文那一枚写短（通读清单 12-22 第 18 条，单子 UIPOLISH 5）：只写章号「第 1–45 章」，悬停（`title`，`refsTag` 的 `full`）看章名。
+ * ~~「第1章 空座位与夜班收银台 – 第45章 只是暂住」~~：长章名一枚就占满一行。几处写成「第 1–3、7 章」，多过三处只写头一处「第 1–3 章 等 5 处」。
+ * 有一章认不出号（已失效的章、不在叙事次序里）交回 `null`，照旧写章名。
+ */
+export function refsShortText(work: Work, spans: readonly NarrativeSpan[]): string | null {
+  const numbers = spans.map((span) => {
+    const from = chapterHeading(work, span.from.chapterId).number;
+    const to = chapterHeading(work, span.to.chapterId).number;
+    if (from === "" || to === "") return null;
+    return from === to ? from : `${from}–${to}`;
+  });
+  if (numbers.some((one) => one === null)) return null;
+  if (numbers.length > 3) return `第 ${numbers[0]} 章 等 ${numbers.length} 处`;
+  return `第 ${numbers.join("、")} 章`;
 }
 
 /** 子树跟着一起删的那几行（删的是它们的上级，`plan.node.remove` 连子树）：淡红，比删的那一行本身浅一档。是旧版那一侧（`DIFF_SIDE.removed`）。 */
@@ -957,7 +978,8 @@ function Toolbar({
           onMouseDown={keepFocus}
           onClick={onDelete}
           title={blocked ?? "删除选中的节点（连同它下面的）"}
-          className="inline-flex h-8 shrink-0 items-center rounded-xl bg-(color:--c-fbe9e5) px-3 text-[13px] font-medium text-(color:--c-b23f34) ring-1 ring-(color:--c-efc4bb) transition hover:bg-(color:--c-f7d9d2) hover:text-(color:--c-962f26) disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-(color:--c-fbe9e5)"
+          // 样子同右边详情栏那颗「删除」：不带底的红字，指上去才有一层浅红底（通读清单 12-22 第 18 条，单子 UIPOLISH 5）。~~粉底、红边框~~：同一页两颗「删除」两种样子。
+          className="inline-flex h-8 shrink-0 items-center rounded-xl px-3 text-[13px] text-(color:--c-a0524a) transition hover:bg-(color:--c-f6e3df) disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
         >
           删除
         </button>
@@ -1115,6 +1137,48 @@ const refusal = (why: string): WriteRefusal => ({ why, wait: false });
 
 export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFrame }) {
   const session = useSession();
+  /*
+    故事线改名（单子 UIPOLISH 1）：左栏那一行右键「重命名」、正页段头的线名双击或右键「重命名」，都在原地改，回车 / ✓ 存、Esc / 点别处退回（`ChapterNameField`，
+    同章、卷）。拦、写、撤销在 `useStructureEdits`（同卷）。改名那一阵左栏那一行和段头只有一处是框：哪一处开的就是哪一处（`renamingLine.at`）。
+  */
+  const edits = useStructureEdits();
+  const lineMenu = useRowMenu();
+  const [lineMenuId, setLineMenuId] = useState<string | null>(null);
+  const [renamingLine, setRenamingLine] = useState<{ id: string; at: "rail" | "head" } | null>(null);
+  const [lineDraft, setLineDraft] = useState("");
+  const lineNameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (renamingLine === null) return;
+    lineNameRef.current?.focus({ preventScroll: true });
+    lineNameRef.current?.select();
+  }, [renamingLine]);
+  const startLineRename = (id: string, at: "rail" | "head") => {
+    if (edits.blocked("重命名") !== null) return;
+    setLineDraft(session.planWork.lines.find((one) => one.id === id)?.title ?? "");
+    setRenamingLine({ id, at });
+  };
+  const confirmLineName = (id: string) => {
+    if (edits.blocked("重命名") !== null) return;
+    setRenamingLine(null);
+    edits.renameLine(id, lineDraft.trim());
+  };
+  const lineNameField = (id: string, lead: ReactNode, className: string, inputClassName: string) => (
+    <ChapterNameField
+      lead={lead}
+      label="故事线名"
+      inputRef={lineNameRef}
+      value={lineDraft}
+      onChange={setLineDraft}
+      onConfirm={() => confirmLineName(id)}
+      onCancel={() => setRenamingLine(null)}
+      className={className}
+      inputClassName={inputClassName}
+    />
+  );
+  const openLineMenu = (id: string, at: "rail" | "head", event: ReactMouseEvent) => {
+    setLineMenuId(`${at}:${id}`);
+    lineMenu.open(event);
+  };
   // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
   const shownData = useDataColor();
   const work = session.planWork;
@@ -1624,6 +1688,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     say(`已撤回删除 ${step.label}。`);
   };
 
+  /*
+    ⌘Z 只撤**最近的那一步**，不管它记在大纲这一叠还是底下那一行（改线名、上下移卷、删线、删卷……，`DeleteUndoBar`）（单子 UIPOLISH 返修 1）。
+    ~~焦点在大纲里时大纲撤一步、底下那一行听 window 也撤一步~~：作者看到的是线名回来了，前面改的一个节点也悄悄没了。
+    两叠领的是同一个号（`nextUndoStamp`）：大纲把自己栈顶那一步登记进同一张表（`useWorldUndo`），按键时挑号最大的那一笔跑（`runLatestUndo`），
+    这一下记成已接过（`claimUndoKey`），冒到 window 上那一个不再撤。重做（⇧⌘Z）照旧只管大纲自己这一叠（底下那一行没有重做）。
+  */
+  const undoTop = undoSlot.state.past[undoSlot.state.past.length - 1];
+  useWorldUndo(undoTop?.at ?? null, () => travel("undo"));
+  const undoLatest = (event: Event) => {
+    claimUndoKey(event);
+    if (!runLatestUndo()) travel("undo");
+  };
+
   const travel = (direction: "undo" | "redo") => {
     if (blocked()) return;
     const taken = direction === "undo" ? takeUndo(undoRef.current) : takeRedo(undoRef.current);
@@ -1662,7 +1739,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const here: FocusTarget = { id, field: "title", caret: field.selectionStart ?? 0 };
     if (isMod(event) && !event.altKey && (event.key === "z" || event.key === "Z")) {
       event.preventDefault();
-      travel(event.shiftKey ? "redo" : "undo");
+      if (event.shiftKey) travel("redo");
+      else undoLatest(event.nativeEvent);
       return;
     }
     if (isMod(event) && !event.altKey && (event.key === "y" || event.key === "Y")) {
@@ -1727,7 +1805,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const here: FocusTarget = { id, field: "body", caret: field.selectionStart ?? 0 };
     if (isMod(event) && !event.altKey && (event.key === "z" || event.key === "Z")) {
       event.preventDefault();
-      travel(event.shiftKey ? "redo" : "undo");
+      if (event.shiftKey) travel("redo");
+      else undoLatest(event.nativeEvent);
       return;
     }
     if (event.key === "Escape") {
@@ -2011,7 +2090,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const key = event.key.toLowerCase();
     if (key === "z") {
       event.preventDefault();
-      travel(event.shiftKey ? "redo" : "undo");
+      if (event.shiftKey) travel("redo");
+      else undoLatest(event.nativeEvent);
     } else if (key === "y") {
       event.preventDefault();
       travel("redo");
@@ -2257,7 +2337,17 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                   底下那一行撤回），锁同一个目标（`story_line`）。~~侧栏不放锁、不放删除~~：10-21 那次把锁挪去段头是 fe 为了让开版式（85b2428），不是作者定的。
                   画着 AI 影子时不画 ×（大纲只读）。
                 */}
-                <div className="group/railline relative">
+                <div className="group/railline relative" onContextMenu={(event) => openLineMenu(line.id, "rail", event)}>
+                {renamingLine?.id === line.id && renamingLine.at === "rail" ? (
+                  lineNameField(
+                    line.id,
+                    <span className={LIST_ROW_MARK}>
+                      <ListDot color={line.color} />
+                    </span>,
+                    `${LIST_ROW} w-[calc(100%-20px)]`,
+                    "min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] text-(color:--c-4d4540) outline-none",
+                  )
+                ) : (
                 <button
                   type="button"
                   data-live-mark={mark?.of}
@@ -2285,6 +2375,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                     {countOf(line.id)} 个节点
                   </span>
                 </button>
+                )}
                 <span data-rail-line-actions={line.id} className="pointer-events-none absolute right-[16px] top-1/2 flex -translate-y-1/2 items-center gap-0.5">
                   {!locked && (
                     <button
@@ -2327,7 +2418,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         右边那一小块（添节点、设置、删除，平时透明）放不下时折到下一行（大纲窄过 520，同节点行上那几枚小签）：多了「设置」那一颗（C2 B 步）
         之后，360 宽里线名会被挤成截断。折行只在真放不下时发生，宽的时候还是一行。
       */
-      <header className={`group/line flex items-center gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0 ${grouped ? "mb-1.5 border-b border-(color:--c-e7dfd5) pb-2" : "mb-3 pb-1"}`}>
+      /*
+        ~~放不下时折到下一行（`@max-[520px]/outline:flex-wrap`）~~：一折，齿轮那一块就掉到单独一行（通读清单 12-22 第 18 条，`shots/33-plan.png`）。现在不折：线名（`min-w-0 truncate`）
+        先截，别的都不缩；窄的时候「＋ 在末尾添节点」只露「＋」（字留给读屏），给线名多让一截。
+      */
+      <header className={`group/line flex items-center gap-2 ${grouped ? "mb-1.5 border-b border-(color:--c-e7dfd5) pb-2" : "mb-3 pb-1"}`}>
         {grouped ? (
           <button
             type="button"
@@ -2347,7 +2442,24 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           </button>
         ) : null}
         <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: shownData(line.color) }} />
-        <h2 className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
+        {renamingLine?.id === line.id && renamingLine.at === "head" ? (
+          lineNameField(
+            line.id,
+            null,
+            "flex min-w-0 flex-1 items-center gap-1.5 pr-0.5",
+            `min-w-0 flex-1 border-0 bg-transparent p-0 font-serif text-(color:--c-2d3733) outline-none ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`,
+          )
+        ) : (
+          <h2
+            title={line.title}
+            data-line-name={line.id}
+            onDoubleClick={() => startLineRename(line.id, "head")}
+            onContextMenu={(event) => openLineMenu(line.id, "head", event)}
+            className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}
+          >
+            {line.title}
+          </h2>
+        )}
         {/*
           节点模板那一枚小签，一直摆着（作者 10-21：「故事计划里的故事线，模板还有字段在前端无法修改，只能ai改吗？这个应该前端也支持修改的。」）：
           前端本来就能改，入口是右边那颗齿轮，可它和「＋ 在末尾添节点」「×」一起平时透明、指到这一行才出来，颜色又淡，作者找不到。小签写这条线
@@ -2369,9 +2481,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             disabled={session.bookElsewhere}
             title={session.bookElsewhere ? elsewhereStep("添节点") : undefined}
             onClick={() => appendTo(line.id)}
+            // 名字写死（窄的时候只露「＋」，读屏照旧念全）：两段字拼起来的名字各家算法不一（jsdom 就拼不出中间那个空格）。
+            aria-label="＋ 在末尾添节点"
             className={`rounded-md px-2 py-1 text-[12px] text-(color:--c-8e651f) transition hover:bg-white ${LINE_ACTION_HOVER}`}
           >
-            ＋ 在末尾添节点
+            ＋<span aria-hidden="true" className="@max-[520px]/outline:hidden"> 在末尾添节点</span>
           </button>
           {/*
             故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。**一直显示**（作者 10-21，同上那枚小签）；~~淡色~~——CONTROL 11-25 核了 10-21 原话：作者问的是模板字段前端能不能改、找不到这颗齿轮，「淡色」是当时实现的人配的，不是作者定的；默认主题对比度单（CONTRAST）换成 `--c-8d8277`（对窗口底 3.4:1）；
@@ -2626,9 +2740,18 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     return { label: "故事线", items, pick: stripPick };
   }, [inStrip, present, viewKey, shownList, stripPick]);
 
+  const menuLine = lineMenuId === null ? undefined : lines.find((one) => lineMenuId.endsWith(`:${one.id}`));
   return (
     <RowCtx.Provider value={rowCtx}>
       {frame({ rail, pane, strip })}
+      {lineMenu.menu !== null && menuLine !== undefined && lineMenuId !== null && (
+        <RowMenu
+          label={`故事线「${menuLine.title}」的菜单`}
+          at={lineMenu.menu}
+          onClose={lineMenu.close}
+          items={[{ label: "重命名", blocked: edits.blocked("重命名"), act: () => startLineRename(menuLine.id, lineMenuId.startsWith("rail:") ? "rail" : "head") }]}
+        />
+      )}
       {drag !== null &&
         dragged !== undefined &&
         createPortal(

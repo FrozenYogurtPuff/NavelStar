@@ -297,7 +297,7 @@ describe("卡上「应用」名单里的那几类（adoptRemote）", () => {
     historyVersionId: "h1",
   });
 
-  it("有改动没存上：不发，交回「刚才的改动还没存进包里」", async () => {
+  it("有改动没存上：不发，交回「刚才的改动还没有保存」", async () => {
     const spy = backend((url, method) => {
       if (method === "PUT" && url === "/api/chapters/c1/text") return { status: 500, body: { error: "http_500", detail: "boom" } };
       if (url === "/api/change-items/adopt") return { status: 200, body: adopted("i1") };

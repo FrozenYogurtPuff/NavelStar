@@ -146,6 +146,17 @@ export function groupCardRows<R extends { kind: CardKind }>(
 const STRIP_DOT: Record<CardKind, string> = { concept: "var(--c-7aa28f)", relation: "var(--c-c59a62)" };
 
 /**
+ * 没选过卡时中间那一块画哪一张（通读清单 12-22 之后的小项，单子 UIPOLISH 7）：**此刻（`at`，这一页看的那一刻）已经登场的第一张**，一张都没登场才落第一张。
+ * ~~`concepts[0]`~~：书里排第一的那张此刻还没登场，一进来就是一大块「此刻这个设定尚未登场」。
+ *
+ * 「第一张」同从前那个缺省：书里存的先后（`work.concepts`），不照左栏的排法——排法是这一页的显示偏好，换个排法不该换掉中间画着的那一张。
+ * 作者选过的（`session.conceptId` 指着一张还在的卡）不走这里。
+ */
+export function defaultConcept(work: Work, at: string | null): Concept | undefined {
+  return work.concepts.find((card) => project(work, card, at).state === "active") ?? work.concepts[0];
+}
+
+/**
  * 侧栏收着时设定卡「卡片」那一段交给竖条的那几条（作者 11-21，单子 order-sidebar-strip 第 4 步，PLAN 1.6）：概念卡绿点、关系卡琥珀点 + 名字头一个字（关系是前一端
  * 名字的头一个字，悬停整句「沈砚 —怀疑→ 程录事」）；分组、先后照排法（`groupCardRows`），组和组之间一道线；「仅显示此刻」照着筛，搜索框的字不照；提议新建的
  * 绿影不进。当前那一张 = 中间开着的那一张。`key` 是「concept:<id>」/「relation:<id>」（点了交回 `openCardKey`）。

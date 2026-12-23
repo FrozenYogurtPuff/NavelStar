@@ -291,12 +291,23 @@ export function sectionOf(status: CardStatus): ProposalSection {
 }
 
 /**
+ * 一段的抬头那一句：「已采纳 (12 条)」。待处理那一段里并着「失败」，两样分开数——「待处理 (6 条) · 失败 (10 条)」，同这一栏顶上那一行「待处理 6 · 失败 10」
+ * 对得上（通读清单 12-22 第 19 条后的小项：从前写成「待处理 (16 条)」，上下两个数对不上）。没有失败的不写后半截。
+ */
+export function sectionHeadText(section: ProposalSection, statuses: readonly CardStatus[]): string {
+  if (section !== "pending") return `${STATUS_WORD[section]} (${statuses.length} 条)`;
+  const failed = statuses.filter((status) => status === "failed").length;
+  const head = `${STATUS_WORD.pending} (${statuses.length - failed} 条)`;
+  return failed === 0 ? head : `${head} · ${STATUS_WORD.failed} (${failed} 条)`;
+}
+
+/**
  * 提议列表按状态分段（作者 11-21：「待处理、已采纳的那个列表，可以在内部进行聚类section显示：> 已采纳 (xx 条) v 待处理 (xx 条) 这样显示更直观」，单子 order-proposal-sections）。
  * 输入框上面弹出那一栏里两种列表（预览中的 `Progress`、不在预览的全部提议）都用这一份。
  *
  * - **先后**（`PROPOSAL_SECTIONS`）：已采纳在最上、待处理在最下贴着输入框（照作者写的）；中间是已拒绝、已作废、已过期、已撤回——同这一栏顶上那一行数的先后
  *   （「待处理 · 已采纳 · 已拒绝 · 失败 · 已作废 · 已过期 · 已撤回」去掉挪到最下的待处理、并进待处理的失败），眼睛从那一行对到下面不用换次序。没有条目的段不画。
- * - **抬头**：「已采纳 (12 条)」，前面一颗折叠箭头（`Chevron`，收着朝右 >、开着朝下 v）。是按钮（`aria-expanded`），Tab 得到、回车 / 空格开收。数跟着这一刻的行走，
+ * - **抬头**：「已采纳 (12 条)」（待处理那一段是「待处理 (6 条) · 失败 (10 条)」，见 `sectionHeadText`），前面一颗折叠箭头（`Chevron`，收着朝右 >、开着朝下 v）。是按钮（`aria-expanded`），Tab 得到、回车 / 空格开收。数跟着这一刻的行走，
  *   一条处理完挪到别的段，两段的数当场跟着变。
  * - **开收**：缺省待处理开着、别的收着；作者点过的跟着这台电脑记住（`appearance.ts` 的 `proposalSections`）。收着的段里的行不画——多选勾上了照样算
  *   （勾了哪几条记在 `liveDeckUi`，不看画没画）。
@@ -356,7 +367,7 @@ export function StatusSections<Row extends { itemId: string; status: CardStatus 
               className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-[12px] font-medium leading-5 text-(color:--c-5a5149) outline-none transition hover:bg-(color:--c-f1ebe2) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-c59a62)"
             >
               <Chevron className={`text-(color:--c-8d8277) ${open ? "" : "-rotate-90"}`} />
-              <span>{`${STATUS_WORD[section]} (${entries.length} 条)`}</span>
+              <span>{sectionHeadText(section, entries.map(({ row }) => row.status))}</span>
             </button>
             {open && <ol className="mt-0.5 space-y-0.5">{entries.map(({ row, index }) => renderRow(row, index))}</ol>}
           </div>

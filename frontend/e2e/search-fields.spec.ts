@@ -93,7 +93,9 @@ test("搜一个只在字段值里的字（单选按选项文字）：那一条�
   let list = await search(page, DI.label);
   const later = list.getByRole("button", { name: "打开设定「沈砚」在「三年前」那一刻的境界", exact: true });
   await expect(later).toBeVisible();
-  await expect(later).toContainText("◷ 三年前");
+  // 钟是画的（`clock`，UIPOLISH 2）。
+  await expect(later).toContainText("三年前");
+  await expect(later.locator('[data-icon="clock"]')).toHaveCount(1);
   await expect(list).not.toContainText("fieldValue");
   await shoot(list, "field-value-moment.png");
 
@@ -104,7 +106,8 @@ test("搜一个只在字段值里的字（单选按选项文字）：那一条�
   const initial = hits.first();
   await expect(initial).toHaveAttribute("aria-label", "打开设定「沈砚」在「初始」那一份的境界");
   await expect(initial).toContainText("境界");
-  await expect(initial).toContainText("◷ 初始");
+  await expect(initial).toContainText("初始");
+  await expect(initial.locator('[data-icon="clock"]')).toHaveCount(1);
   await expect(initial).toContainText(XUAN.label);
   await expect(list).not.toContainText("fieldValue");
   await shoot(list, "field-value-initial.png");

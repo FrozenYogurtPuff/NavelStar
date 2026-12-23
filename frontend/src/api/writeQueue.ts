@@ -451,7 +451,7 @@ function stateClauseOf(
   }
   if (outcome === "keep") {
     // keep 的整句重点不是「失败了」，是「屏幕上这份还在」。
-    return `${what}还没存进包里——你写的字还在，没有丢。`;
+    return `${what}还没有保存——你写的字还在，没有丢。`;
   }
   switch (describe.action) {
     case "create":
@@ -460,9 +460,9 @@ function stateClauseOf(
       return `${what}没能从包里删掉，刚才的改动已经还原。`;
     case "reorder":
     case "move":
-      return `${what}的新位置没能存进包里，刚才的改动已经还原。`;
+      return `${what}的新位置没能保存，刚才的改动已经还原。`;
     case "update":
-      return `${what}的改动没能存进包里，刚才的改动已经还原。`;
+      return `${what}的改动没能保存，刚才的改动已经还原。`;
   }
 }
 

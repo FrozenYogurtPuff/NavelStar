@@ -38,6 +38,9 @@ import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LI
 import { PreviewManuscript } from "./PreviewManuscript";
 import { OutlineBeats } from "./OutlineBeats";
 import { ConflictInline } from "./ConflictNotices";
+import { ChapterNameField } from "./NameField";
+import { RowMenu, useRowMenu } from "./RowMenu";
+import { useStructureEdits, volumeMenuItems } from "./structureEdits";
 
 /**
  * 总览里那一行的章纲 / 卷纲换成 diff（提议卡 fe-newkinds）：live 正看着这一篇纲的修改、作者又缩小回了总览（这一次 live 里不再拽回
@@ -279,6 +282,26 @@ export function VolumesSurface({
   paneSqueezed?: boolean;
 }) {
   const session = useSession();
+  /*
+    卷头右键「重命名」「上移」「下移」（单子 UIPOLISH 1）：同创作页章树那一行（`useStructureEdits`、`volumeMenuItems` 一份）。重命名在卷头原地改，回车 / ✓ 存、
+    Esc / 点别处退回（`ChapterNameField`）。
+  */
+  const edits = useStructureEdits();
+  const volumeMenu = useRowMenu();
+  const [volumeMenuId, setVolumeMenuId] = useState<string | null>(null);
+  const [renamingVolumeId, setRenamingVolumeId] = useState<string | null>(null);
+  const [volumeDraft, setVolumeDraft] = useState("");
+  const volumeNameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (renamingVolumeId === null) return;
+    volumeNameRef.current?.focus({ preventScroll: true });
+    volumeNameRef.current?.select();
+  }, [renamingVolumeId]);
+  const startVolumeRename = (id: string) => {
+    setVolumeDraft(session.planWork.volumes.find((one) => one.id === id)?.title ?? "");
+    setRenamingVolumeId(id);
+  };
+  const menuVolume = volumeMenuId === null ? undefined : session.planWork.volumes.find((one) => one.id === volumeMenuId);
   /**
    * 协作栏和主体换没换位置（`paneSwap.ts`）：换了「卷与章」那条左栏留在最左边，「大纲 · N 字」那条抬头和下面那一块（总览 / 单编）
    * 去右边那一格，协作栏夹在中间、从顶到底。只订阅这一位。
@@ -894,6 +917,15 @@ export function VolumesSurface({
   }, [inStrip, work.chapters, work.volumes, outlineFilter, documentKey, stripPick]);
 
   return (
+    <>
+    {volumeMenu.menu !== null && menuVolume !== undefined && (
+      <RowMenu
+        label={`「${menuVolume.title}」的菜单`}
+        at={volumeMenu.menu}
+        onClose={volumeMenu.close}
+        items={volumeMenuItems(edits, menuVolume.id, () => startVolumeRename(menuVolume.id))}
+      />
+    )}
     <div data-testid="volumes-surface" style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 flex-col bg-(color:--c-f8f5f0)">
       {/*
         ~~顶上那一条抬头：「大纲」小标题 + 右边全书「N 字」~~——作者 10-06 在这一页上圈了它：「去掉这一栏」。整条去掉；左边快速道和
@@ -1139,7 +1171,35 @@ export function VolumesSurface({
             <div
               data-volume-heading={bucket.key}
               className="group/volume flex items-center gap-2"
+              onContextMenu={(event) => {
+                // 「未分卷」那一组不是一个卷，照浏览器自己的菜单。
+                if (volume === null) return;
+                setVolumeMenuId(volume.id);
+                volumeMenu.open(event);
+              }}
             >
+            {volume !== null && renamingVolumeId === volume.id ? (
+              <ChapterNameField
+                lead={
+                  <>
+                    <Chevron open={!folded} className="text-(color:--c-978c82)" />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(color:--c-d79a35)" />
+                  </>
+                }
+                label="卷名"
+                inputRef={volumeNameRef}
+                value={volumeDraft}
+                onChange={setVolumeDraft}
+                onConfirm={() => {
+                  if (edits.blocked("重命名") !== null) return;
+                  setRenamingVolumeId(null);
+                  edits.renameVolume(volume.id, volumeDraft.trim());
+                }}
+                onCancel={() => setRenamingVolumeId(null)}
+                className="flex min-w-0 flex-1 items-center gap-2 self-stretch pr-0.5"
+                inputClassName="min-w-0 flex-1 border-0 bg-transparent p-0 text-[14px] font-medium text-(color:--c-4f4842) outline-none"
+              />
+            ) : (
             <button
               type="button"
               aria-expanded={!folded}
@@ -1155,6 +1215,7 @@ export function VolumesSurface({
                 {bucket.chapters.length} 章
               </span>
             </button>
+            )}
             {/* 卷纲的单编入口（作者 2026-09-23：卷纲也要全屏——「要。」）。摆在折叠开关外面：
                 按钮套按钮在 DOM 里不成立，而折着的卷照样能直接进它的卷纲。「未分卷」没有卷纲。 */}
             {volume !== null && (
@@ -1355,6 +1416,7 @@ export function VolumesSurface({
       </div>
       </div>
     </div>
+    </>
   );
 }
 

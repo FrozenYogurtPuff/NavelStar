@@ -263,7 +263,7 @@ for (const fallback of [false, true]) {
     // 短标题、小标签少：两枚都在第一行右边。
     const few = await measure(head(page, "n6"));
     rules(few, "当众揭穿");
-    expect(few.tags.map((tag) => tag.text)).toEqual(["确定", "◷结案前夜"]);
+    expect(few.tags.map((tag) => tag.text)).toEqual(["确定", "结案前夜"]); // 钟是画的（`clock`，UIPOLISH 2），字里不再有「◷」。
     expect(tagLines(few)).toHaveLength(1);
     expect(near(few.tags[0].top - few.tags[0].marginTop, few.title.top), "两枚和标题同一行").toBe(true);
 
@@ -311,7 +311,8 @@ for (const fallback of [false, true]) {
       expect(chapterTag.width, `${width}：章名那一枚不比一行宽`).toBeLessThanOrEqual(chapterTag.row + 0.5);
       expect(chapterTag.title).toBe(`对应正文：第1章 ${LONG_CHAPTER}`);
       expect(chapterTag.ellipsis).toBe("ellipsis");
-      if (width === 1000) expect(chapterTag.cut, "窄的时候章名那一枚比一行还长：截断").toBe(true);
+      // 那一枚只写章号（UIPOLISH 5：「第 1 章」，章名悬停看）：~~窄的时候章名那一枚比一行还长、截断~~——再窄也不截。
+      expect(chapterTag.cut, `${width}：只写章号的那一枚也截了`).toBe(false);
       await shoot(page, `${name}${fallback ? "-fallback" : ""}.png`, mainLine(page));
     }
   });

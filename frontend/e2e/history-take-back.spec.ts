@@ -280,7 +280,7 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
     await caretAtEnd(page);
     await page.keyboard.insertText(words);
     // 正文这一路撞上写锁，等 1 秒回 503 `write_busy`（单 7 · L6；~~回 500，不是 503 write_busy~~）：横条说没存进包里；前端写队列按「忙」挂着、过一会儿自己再试（2、4、8 秒退避）。
-    await expect(page.getByRole("alert")).toContainText(`正文「第3章 ${CHAPTER}」还没存进包里`, { timeout: 20_000 });
+    await expect(page.getByRole("alert")).toContainText(`正文「第3章 ${CHAPTER}」还没有保存`, { timeout: 20_000 });
 
     history = await takeBack(page);
     await expect(

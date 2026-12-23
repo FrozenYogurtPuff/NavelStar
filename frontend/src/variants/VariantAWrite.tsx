@@ -168,6 +168,7 @@ import {
   CARET_OPEN,
   Caret,
   Chevron,
+  ClockText,
   DISCLOSURE_MARK,
   DrawerCaret,
   Glyph,
@@ -209,6 +210,9 @@ import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel } from "../platform";
 import { useSearchHotkeyPause } from "../searchHotkey";
 import { imeComposing } from "../ime";
+import { ChapterNameField } from "./NameField";
+import { RowMenu, useRowMenu } from "./RowMenu";
+import { useStructureEdits, volumeMenuItems } from "./structureEdits";
 import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
@@ -684,91 +688,6 @@ function focusChapterBody(chapterId: string): void {
   attempt();
 }
 
-/**
- * 左栏章那一行的就地改名：「＋ 添加章」和空书引导那颗「建第一章」（2026-10-05 起同一条，`createUnnamedChapterIn`）建出来的那一章，
- * 那一行当场变成它。作者 2026-10-04：「点击添加章的时候，先创建好新章
- * 节（默认名 未命名）、再进入章名编辑模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」。
- *
- * 路数照节拍那一行的改名（`editingBeatId` / `confirmRename`）：进编辑那一下 `focus()` + `select()`（在 `StructureTree` 的
- * effect 里），回车和 ✓ 是同一件事——落名字、退出编辑；Esc 是不落、退出。
- *
- * - **空的时候 ✓ 按不下去、回车也不落**，照「＋ 添加章」原来那一格（`AddRowField` 的 `addable`）：看不看得见、按不按得下读的是
- *   **同一句**判断（`namable`），藏用 `invisible`、不撤（撤了这一行会左右跳）。来由都写在 `AddRowField` 那颗 ✓ 里。
- * - **点别处和 Esc 一样：不改名、退出编辑**，那一章就叫「未命名」（作者原话没说点别处，这一条是 CONTROL 10-04 派单时定的）。
- *   不算确认，照节拍那一行：它没有 `onBlur`，点别处从来不落名字（它点别处也不一定关框，要等选中那一拍被撤掉；这里单子要「退出
- *   编辑」，所以关）。正文抬头那个章名框是反过来的（`onBlur` 落名字），这里没照它：两处挨着却一处点走就存、一处点走就丢，是这
- *   一条的代价，记在这儿。
- * - **切到别的程序不算点别处**：窗口失焦也会给框派一次 `blur`，那一刻 `document.hasFocus()` 是 `false`。不挡的话作者切出去查个
- *   名字，回来框没了、敲了一半的字跟着丢；挡住之后焦点还在框里，切回来接着敲。
- * - **✓ 按下去时框不失焦**（`onMouseDown` 里 `preventDefault`）：不然按下那一刻框先 `blur`、上面那一条把编辑关了，✓ 跟着这一
- *   行一起撤掉，松手时 `click` 落了空，这颗 ✓ 永远点不着。（只在真浏览器里会：jsdom 的 `fireEvent.click` 不挪焦点，e2e 点的那一
- *   下守着它。）
- */
-function ChapterNameField({
-  lead,
-  label,
-  inputRef,
-  value,
-  onChange,
-  onConfirm,
-  onCancel,
-}: {
-  /** 名字左边那两格（「·」/ ▼ 和号），照章那一行原样摆，进出编辑这一行左边不挪。 */
-  lead: ReactNode;
-  /** 输入框的可访问名；✓ 的是它前面加「确认」。 */
-  label: string;
-  inputRef: RefObject<HTMLInputElement | null>;
-  value: string;
-  onChange: (value: string) => void;
-  /** 落名字。空的到不了这里。 */
-  onConfirm: () => void;
-  /** 不落、退出编辑（Esc、点别处）。 */
-  onCancel: () => void;
-}) {
-  const namable = value.trim() !== "";
-  const confirm = () => {
-    if (!namable) return;
-    onConfirm();
-  };
-  return (
-    /* 外形照章那一行那颗主按钮（`gap-1.5`、`py-1`、`pr-0.5`、撑满行高），名字那一格换成输入框、字数那一格换成 ✓。 */
-    <div className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch py-1 pl-0 pr-0.5">
-      {lead}
-      <input
-        ref={inputRef}
-        aria-label={label}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
-          if (imeComposing(event)) return;
-          if (event.key === "Enter") {
-            event.preventDefault();
-            confirm();
-          }
-          if (event.key === "Escape") onCancel();
-        }}
-        onBlur={() => {
-          if (!document.hasFocus()) return;
-          onCancel();
-        }}
-        className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[14px] font-semibold text-(color:--c-2c3734) outline-none"
-      />
-      <button
-        type="button"
-        aria-label={`确认${label}`}
-        disabled={!namable}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={confirm}
-        className={`${
-          namable ? "" : "invisible "
-        }grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white/80 text-[14px] text-(color:--c-8e651f) shadow-sm`}
-      >
-        ✓
-      </button>
-    </div>
-  );
-}
 
 /** 拖着一章停在一卷折起来的抬头上多久，那一卷自己展开（ms，见 `StructureTree` 里 `dropHead` 那一段）。 */
 const DROP_UNFOLD_MS = 600;
@@ -1197,6 +1116,31 @@ function StructureTree({
   const writeTreeMemory = usePageMemoryWrite();
   /** 「+ 新增卷」那个小窗开着没有。 */
   const [creatingVolume, setCreatingVolume] = useState(false);
+  /*
+    卷头右键「重命名」「上移」「下移」（单子 UIPOLISH 1）：~~界面上没有入口，只有采纳 AI 提议会改~~。重命名在原地改，回车 / ✓ 存、Esc / 点别处退回，
+    同章那一行（`ChapterNameField`）。拦、写、撤销都在 `useStructureEdits`（大纲页卷头同一份）。
+  */
+  const edits = useStructureEdits();
+  const volumeMenu = useRowMenu();
+  const [volumeMenuId, setVolumeMenuId] = useState<string | null>(null);
+  const [renamingVolumeId, setRenamingVolumeId] = useState<string | null>(null);
+  const [volumeDraft, setVolumeDraft] = useState("");
+  const volumeNameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (renamingVolumeId === null) return;
+    volumeNameRef.current?.focus({ preventScroll: true });
+    volumeNameRef.current?.select();
+  }, [renamingVolumeId]);
+  const startVolumeRename = (id: string) => {
+    setVolumeDraft(session.planWork.volumes.find((one) => one.id === id)?.title ?? "");
+    setRenamingVolumeId(id);
+  };
+  const confirmVolumeName = (id: string) => {
+    // 拦下来（画着影子）时框留着，同章那一行。
+    if (edits.blocked("重命名") !== null) return;
+    setRenamingVolumeId(null);
+    edits.renameVolume(id, volumeDraft.trim());
+  };
   /**
    * 折起来的是哪几卷（认 `bucket.key`：真的卷是卷 id，「未分卷」那一组是它那三个字）。
    *
@@ -1597,8 +1541,17 @@ function StructureTree({
     [liveLayers, rowPreviewSide, rowRecalled, rowLockBlocked, rowDeleteBlocked, rowLockPending, rowLocks],
   );
 
+  const menuVolume = volumeMenuId === null ? undefined : session.planWork.volumes.find((one) => one.id === volumeMenuId);
   return (
     <TreeRowContext.Provider value={rowCtx}>
+    {volumeMenu.menu !== null && menuVolume !== undefined && (
+      <RowMenu
+        label={`「${menuVolume.title}」的菜单`}
+        at={volumeMenu.menu}
+        onClose={volumeMenu.close}
+        items={volumeMenuItems(edits, menuVolume.id, () => startVolumeRename(menuVolume.id))}
+      />
+    )}
     {/*
       宽度 ~~`w-[232px]`~~ 改成从那份程序设置里读（作者 2026-09-20 要的可拖动）。232 现在是
       `DEFAULT_APPEARANCE.leftWidth`，同一个数，只是有了第二个来源。10-12 起故事计划几页的左栏也读它、挂同一条拖动边
@@ -1710,7 +1663,7 @@ function StructureTree({
               className="mb-3 rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-white/50 px-3 py-3"
             >
               <p className="text-[13px] leading-6 text-(color:--c-978c82)">
-                还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
+                这本书还是空的，还没有卷章——从下面三件事里挑一件开始，顺序随你。
               </p>
               <div className="mt-3">
                 <div className="text-[12px] text-(color:--c-988d82)">① 给作品起名</div>
@@ -1775,6 +1728,12 @@ function StructureTree({
             <div
               data-tree-row={bucket.volume?.id}
               data-tree-head=""
+              onContextMenu={(event) => {
+                // 「未分卷」那一组不是一个卷：没有名字可改、没有位置可挪，照浏览器自己的菜单。
+                if (bucket.volume === null) return;
+                setVolumeMenuId(bucket.volume.id);
+                volumeMenu.open(event);
+              }}
               // 卷那一行照骨架的分组标题（作者 11-14 批的左侧导航）：灰字小一号、加粗，后面「N 章」。折叠、↗、锁、拖章落点都照旧。
               className={`group mb-1 mt-3 flex items-center gap-1.5 pl-1 pr-1 transition ${
                 dimmed ? "pointer-events-none opacity-35" : ""
@@ -1798,6 +1757,21 @@ function StructureTree({
                   className="ml-px"
                 />
               )}
+              {bucket.volume !== null && renamingVolumeId === bucket.volume.id ? (
+                <ChapterNameField
+                  lead={<Caret open={!foldedVolumes.has(bucket.key)} className="text-(color:--c-b87819)" />}
+                  label="卷名"
+                  inputRef={volumeNameRef}
+                  value={volumeDraft}
+                  onChange={setVolumeDraft}
+                  onConfirm={() => {
+                    if (bucket.volume !== null) confirmVolumeName(bucket.volume.id);
+                  }}
+                  onCancel={() => setRenamingVolumeId(null)}
+                  className="flex min-w-0 flex-1 items-center gap-2 self-stretch py-0.5 pr-0.5"
+                  inputClassName="min-w-0 flex-1 border-0 bg-transparent p-0 text-[11.5px] font-semibold text-(color:--c-4f4842) outline-none"
+                />
+              ) : (
               <button
                 type="button"
                 aria-expanded={!foldedVolumes.has(bucket.key)}
@@ -1816,6 +1790,7 @@ function StructureTree({
                 {/* 「N 章」（骨架的分组标题带条数，作者 11-14 批的左侧导航）：摆在卷名那一格外面、紧跟着它，卷名那一格里照旧只有卷名和纲目那一行。 */}
                 <span className="mr-auto shrink-0 self-start text-[11.5px] leading-[1.6] text-(color:--c-8d8277)">{bucket.chapters.length} 章</span>
               </button>
+              )}
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
                   「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
                   不是标题里那三个字——真的卷也可以叫「未分卷」。 */}
@@ -2274,9 +2249,9 @@ function StructureTree({
                       );
                     })}
                     <AddRowField
-                      label="添加节奏"
-                      placeholder="添加节奏"
-                      confirmLabel="确认添加节奏"
+                      label="添加节拍"
+                      placeholder="添加节拍"
+                      confirmLabel="确认添加节拍"
                       onAdd={addBeat}
                     />
                   </div>
@@ -6616,7 +6591,7 @@ function ContextRow({
             {entry.badge !== "" &&
               (card === null ? (
                 <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">
-                  {entry.badge}
+                  <ClockText text={entry.badge} />
                 </span>
               ) : (
                 /*
@@ -6631,7 +6606,7 @@ function ContextRow({
                   className="shrink-0 px-1 text-[12px] text-(color:--c-a0958a)"
                   aria-label={`${entry.title} · ${entry.badge}`}
                 >
-                  {entry.badge}
+                  <ClockText text={entry.badge} />
                 </span>
               ))}
             {card !== null && (
@@ -7461,7 +7436,7 @@ export function WriteSurface() {
                 这个作品还没有任何卷章
               </div>
               <p className="mt-2 text-[13px] leading-6 text-(color:--c-978c82)">
-                正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
+                正文写在章里，所以这一页暂时空着。「故事计划」和「世界观」两组页面不依赖卷章，现在就可以用。
               </p>
             </div>
           </div>

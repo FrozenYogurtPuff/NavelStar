@@ -431,10 +431,10 @@ describe("字数 · 没有字数就不出现那一格", () => {
    * 标题里原来写的是「一颗淡的 ✓」，淡色那一半作废那天就已经不对了；这一条也不断
    * 「藏着」（那是下一族的事），所以标题只说它断了的那两件。
    */
-  it("「确认添加节奏」空着的时候印的是 ✓，不是一根「—」，而且按不下去", () => {
+  it("「确认添加节拍」空着的时候印的是 ✓，不是一根「—」，而且按不下去", () => {
     openWrite();
 
-    const confirm = screen.getByRole("button", { name: "确认添加节奏" });
+    const confirm = screen.getByRole("button", { name: "确认添加节拍" });
     expect(confirm).toBeDisabled();
     expect(confirm.textContent).not.toContain("—");
     expect(confirm.textContent).toContain("✓");
@@ -464,7 +464,7 @@ describe("章那一行的 ▼：点一下收起节拍，再点展开", () => {
   };
   const beatControls = () =>
     within(structure()).queryAllByRole("button", { name: /^更改节拍「/ });
-  const addBeatField = () => within(structure()).queryByRole("textbox", { name: "添加节奏" });
+  const addBeatField = () => within(structure()).queryByRole("textbox", { name: "添加节拍" });
 
   it("点当前章那一行：节拍收起、▼ 变 ►；再点一下回来——章一直是这一章", () => {
     openWrite();
@@ -542,11 +542,11 @@ describe("章那一行的 ▼：点一下收起节拍，再点展开", () => {
  * 字的时候它不在 Tab 序里，可那时它本来就按不下去。输入框里那一下回车照旧是最短的那
  * 条路——它断了，作者每加一拍都得伸手去点——所以它自己仍有一条判据。
  */
-describe("添加节奏那颗 ✓ · 上面有字就看得见，悬停不管", () => {
+describe("添加节拍那颗 ✓ · 上面有字就看得见，悬停不管", () => {
   /** 输入框和它右边那颗 ✓。 */
   function beatAddRow() {
-    const input = screen.getByRole("textbox", { name: "添加节奏" });
-    const confirm = screen.getByRole("button", { name: "确认添加节奏" });
+    const input = screen.getByRole("textbox", { name: "添加节拍" });
+    const confirm = screen.getByRole("button", { name: "确认添加节拍" });
     return { input, confirm };
   }
 
@@ -2026,7 +2026,7 @@ describe("上下文清单 · 自动带出", () => {
     goToChapter("认纸");
     // 第八章由核心诡计节点定在结案前夜；沈砚在那一刻没有自己的版本，
     // 仍沿用青绫抵司那一版。
-    expect(badgeOf("沈砚")).toBe("◷ 青绫抵司");
+    expect(badgeOf("沈砚")).toBe("青绫抵司");
   });
 
   it("leaves out a card that does not hold at 此刻", () => {
@@ -2045,7 +2045,7 @@ describe("上下文清单 · 自动带出", () => {
     goToChapter("认纸");
     const relation = row("沈砚 →怀疑→ 程录事");
 
-    expect(badgeOf("沈砚 →怀疑→ 程录事")).toBe("◷ 青绫抵司+结案前夜");
+    expect(badgeOf("沈砚 →怀疑→ 程录事")).toBe("青绫抵司+结案前夜");
     expect(within(relation).getByText("此刻正在改变")).toBeInTheDocument();
     expect(within(relation).getByText(/^先前（青绫抵司）：/)).toBeInTheDocument();
     expect(within(relation).getByText(/^此刻（结案前夜）：/)).toBeInTheDocument();
@@ -2297,7 +2297,7 @@ describe("上下文清单 · 手动添加", () => {
     fireEvent.click(within(turning).getByRole("button", { name: "确定" }));
 
     const added = row("沈砚 →怀疑→ 程录事");
-    expect(badgeOf("沈砚 →怀疑→ 程录事")).toBe("◷ 青绫抵司+结案前夜");
+    expect(badgeOf("沈砚 →怀疑→ 程录事")).toBe("青绫抵司+结案前夜");
     expect(
       within(added).getByLabelText("沈砚 →怀疑→ 程录事 的说明"),
     ).toHaveValue("这一刻正在转变……");
@@ -2810,18 +2810,18 @@ describe("上下文清单 · 稀疏覆盖", () => {
   it("keeps an edited entry while the untouched ones follow the caret", () => {
     openWrite();
     openNextRound();
-    expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
-    expect(badgeOf("青绫纸")).toBe("◷ 初始+青绫抵司");
+    expect(badgeOf("沈砚")).toBe("初始+青绫抵司");
+    expect(badgeOf("青绫纸")).toBe("初始+青绫抵司");
 
     // 只改沈砚这一条：去掉初始那一版，只留此刻。
     reVersion("沈砚", /^选择 初始/);
-    expect(badgeOf("沈砚")).toBe("◷ 青绫抵司");
+    expect(badgeOf("沈砚")).toBe("青绫抵司");
 
     // 光标退回第一章，此刻变成入司夜——默认清单跟着变了一个世界。
     goToChapter("入司");
-    expect(badgeOf("青绫纸")).toBe("◷ 初始");
+    expect(badgeOf("青绫纸")).toBe("初始");
     // 改过的那一条不动，而且顺序词随新的此刻重算成「将来」。
-    expect(badgeOf("沈砚")).toBe("◷ 青绫抵司");
+    expect(badgeOf("沈砚")).toBe("青绫抵司");
     expect(
       within(row("沈砚")).getByText(/^将来（青绫抵司）：/),
     ).toBeInTheDocument();
@@ -2847,7 +2847,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "把 沈砚 的版本退回默认" }));
-    expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
+    expect(badgeOf("沈砚")).toBe("初始+青绫抵司");
   });
 
   it("resets everything from the top", () => {
@@ -2859,7 +2859,7 @@ describe("上下文清单 · 稀疏覆盖", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重置上下文清单" }));
 
-    expect(badgeOf("沈砚")).toBe("◷ 初始+青绫抵司");
+    expect(badgeOf("沈砚")).toBe("初始+青绫抵司");
     expect(screen.getByLabelText("选中 北衙")).toBeChecked();
     expect(screen.getByRole("button", { name: "重置上下文清单" })).toBeDisabled();
   });
@@ -3023,7 +3023,8 @@ describe("创作页箭头收口", () => {
 
     const badge = screen.getByRole("button", { name: /^当前故事时间：/ });
     const chevronClass = () => {
-      const drawn = badge.querySelector("svg");
+      // 徽章打头那颗钟也是画的了（`clock`，UIPOLISH 2，带 `data-icon`）：认不带 `data-icon` 的那一颗（`Chevron`）。
+      const drawn = badge.querySelector("svg:not([data-icon])");
       if (!drawn) throw new Error("时间徽章上没有画出 chevron");
       return drawn.getAttribute("class") ?? "";
     };
@@ -6665,7 +6666,9 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
     expect(chip("selection")?.dataset.contextCount).toBe("1");
     expect(chip("selection"), "创作页第一枚不是「本章」").toBe(chipRow().querySelector("[data-context-chip]"));
     // 「◷ 时间点」（单子 5.2 原型那一行「◷ 入司夜」）：「此刻」两个字读屏才念（看得见的是钟）。
-    expect(chip("now")?.textContent).toMatch(/^◷此刻\S+$/);
+    // 钟是画的（`clock`，UIPOLISH 2）：字里不再有「◷」，那颗图在。
+    expect(chip("now")?.textContent).toMatch(/^此刻\S+$/);
+    expect(chip("now")?.querySelector('[data-icon="clock"]')).not.toBeNull();
     expect(chip("now")?.dataset.contextCount).toBeUndefined();
     // 「当前选区」不另出一枚：它就是「本章」那一枚。
     expect(chipRow().textContent).not.toContain("当前选区");
@@ -6990,9 +6993,9 @@ describe("侧栏章节行 · 右边不留死空间", () => {
 describe("创作页左栏 · 输入法选字时回车不提交", () => {
   const structure = () => screen.getAllByRole("complementary")[0];
 
-  it.each(COMPOSING)("添加节奏（%s）：选字时回车不添，不带选字标记的回车添上", (_name, composing) => {
+  it.each(COMPOSING)("添加节拍（%s）：选字时回车不添，不带选字标记的回车添上", (_name, composing) => {
     openWrite();
-    const field = within(structure()).getByRole("textbox", { name: "添加节奏" });
+    const field = within(structure()).getByRole("textbox", { name: "添加节拍" });
     fireEvent.change(field, { target: { value: "夜雨" } });
 
     fireEvent.keyDown(field, { key: "Enter", ...composing });

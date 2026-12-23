@@ -2190,7 +2190,7 @@ export type RemoteBatchUndoEnd =
   | { sent: false; failure: string };
 
 /** 按下「应用」之前没存上的改动：同发一句话之前那一道（`onFlushWrites`）。 */
-export const UNSETTLED_BEFORE_REMOTE = "刚才的改动还没存进包里，存好再应用";
+export const UNSETTLED_BEFORE_REMOTE = "刚才的改动还没有保存，存好再应用";
 /** 在路上的那一笔回 404 时，等「刚被采纳删掉」那一次接书最多等多久（工具结果和那一笔的回包几乎同时到，先到的不一定是哪一个）。 */
 export const LANDING_GRACE_MS = 3000;
 
@@ -6050,7 +6050,7 @@ function SessionState({
             /*
               包里从没有过这一章的正文、屏幕上也是空的：没有要重发的（EXP-BATCH2 单 4 · M2 的 e2e 撞出来的）。~~照样排一笔~~——建章失败那一次回滚，
               这一槽放回时章那一槽还没放回，刚被退掉的那一章还在 `chaptersRef` 里；给它排的那一笔正文发出去是 404，横条一直挂着「正文「第N章 未命名」
-              还没存进包里」，而那一章已经不在了。
+              还没有保存」，而那一章已经不在了。
             */
             if (heldChapter === undefined && onScreen.text === "" && Object.keys(onScreen.ranges).length === 0) return;
             // 只有正文真的对不上才把正文也重发一遍：纯拖范围的那次回滚，重排出来
