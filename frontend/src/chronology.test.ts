@@ -675,19 +675,39 @@ describe("firstLookExpansion · 第一次进来展开到图上有东西可看", 
     expect(dots(book, first.expanded, first.rowExpanded)).toBe(8);
   });
 
-  it("开一层还不够：再往里开一层", () => {
-    // 每个根节点只剩一个子节点：开一层只有 2 列、2 个点，开两层（四段也打开）还是 2 列——全展开为止。
+  it("哪一层都不到 8 个、各层一样多：取最外面那一层（不往里开）", () => {
+    // 每个根节点只剩一个子节点：哪一层都是 2 个点。
     const thin = scoped({ ...book, nodes: book.nodes.filter((node) => node.parentId === null || node.id.endsWith("-0")) });
     const first = firstLookExpansion(thin, "node", "L");
-    expect(first.rowExpanded.has("A")).toBe(true);
-    for (const segment of segments) expect(first.rowExpanded.has(segment)).toBe(true);
-    expect([...first.expanded].sort()).toEqual(["R1", "R2"]);
+    expect([...first.expanded]).toEqual([]);
+    expect(first.rowExpanded).toEqual(defaultRowExpansion(thin));
   });
 
-  it("夹具那本小书（l1 全开也只有 3 个点）：凑不够 8 个，全展开", () => {
+  it("越展开点越少、都不到 8：落在点最多的那一层（CONTROL 返修 2：~~都不到就全展开~~）", () => {
+    // 两个根节点各自钉一个时刻、各有一个子节点钉另一个时刻：折着每列两个点（共 4），展开后父节点那一列让给子节点、父节点自己那个时刻不画了（共 2）。
+    const shrink = scoped({
+      nodes: [
+        { id: "P1", lineId: "l1", parentId: null, position: 0, title: "P1", body: "", textRefs: [], timePointId: "t0", fieldValues: {} },
+        { id: "P1a", lineId: "l1", parentId: "P1", position: 0, title: "P1a", body: "", textRefs: [], timePointId: "t1", fieldValues: {} },
+        { id: "P2", lineId: "l1", parentId: null, position: 1, title: "P2", body: "", textRefs: [], timePointId: "t3", fieldValues: {} },
+        { id: "P2a", lineId: "l1", parentId: "P2", position: 0, title: "P2a", body: "", textRefs: [], timePointId: "t5", fieldValues: {} },
+      ],
+    });
+    const at = (expanded: string[]) => chartDotCount(chronologyAxis(shrink, "node", { lineId: "l1", expanded: new Set(expanded), rowExpanded: defaultRowExpansion(shrink) }));
+    expect(at([])).toBe(4);
+    expect(at(["P1", "P2"])).toBe(2);
+    const first = firstLookExpansion(shrink, "node", "l1");
+    expect([...first.expanded]).toEqual([]);
+    expect(chartDotCount(chronologyAxis(shrink, "node", { lineId: "l1", ...first }))).toBe(4);
+  });
+
+  it("夹具那本小书：哪一层都不到 8 个，停在点最多的那一层——根节点都收着（同从前一进来的样子）", () => {
     const first = firstLookExpansion(work, "node", "l1");
-    const parents = work.nodes.filter((node) => work.nodes.some((child) => child.parentId === node.id)).map((node) => node.id);
-    for (const id of parents) expect(first.expanded.has(id)).toBe(true);
+    expect([...first.expanded]).toEqual([]);
+    const shown = chartDotCount(chronologyAxis(work, "node", { lineId: "l1", ...first }));
+    const parents = work.nodes.filter((node) => node.lineId === "l1" && work.nodes.some((child) => child.parentId === node.id)).map((node) => node.id);
+    const full = chartDotCount(chronologyAxis(work, "node", { lineId: "l1", expanded: new Set(parents), rowExpanded: first.rowExpanded }));
+    expect(shown).toBeGreaterThanOrEqual(full);
   });
 
   it("全书章序：卷照旧展开；缺省那一份已经够看就原样不动", () => {
@@ -698,10 +718,9 @@ describe("firstLookExpansion · 第一次进来展开到图上有东西可看", 
     expect(first.rowExpanded).toEqual(defaultRowExpansion(work));
   });
 
-  it("全书章序：行全折、点不够时往里开（卷照旧展开）", () => {
-    // 造的那本书换了时间轴，夹具那几章钉的时刻都不在上面：章序那一面一个点都凑不出——全展开为止，卷那一份照旧都在。
+  it("全书章序：卷照旧展开（哪一层都凑不出点时也不少了卷那一份）", () => {
+    // 造的那本书换了时间轴，夹具那几章钉的时刻都不在上面：章序那一面一个点都凑不出——停在最外面那一层，卷照旧展开。
     const first = firstLookExpansion(book, "chapter", "L");
     for (const id of defaultChapterExpansion(book)) expect(first.expanded.has(id)).toBe(true);
-    expect(first.rowExpanded.has("A")).toBe(true);
   });
 });

@@ -497,7 +497,7 @@ export const FIRST_LOOK_DOTS = 8;
  * 一本写开了的书一进来两条轴全折，整张图只有两个点。
  *
  * 从缺省那一份（`defaultRowExpansion`；章序那一面卷照旧展开，`defaultChapterExpansion`）起，**从最外层往里一层层展开**——第 L 层是两条轴上深度 < L 的
- * 每一格都打开——直到图上的点不少于 `FIRST_LOOK_DOTS` 个，或者再没有能展开的。只在第一次（页记忆里还没有这一格）用；作者自己折过、展开过的照旧记着，不再动它。
+ * 每一格都打开——停在第一个不少于 `FIRST_LOOK_DOTS` 个点的那一层；都不到就停在点最多的那一层（一样多取最外面的，见 `levelFor`）。只在第一次（页记忆里还没有这一格）用；作者自己折过、展开过的照旧记着，不再动它。
  *
  * 计划节点序按线：每条线各自数到够（列的 id 各线不重，一并收进一份）；行那一轴跟着此刻选中的那条线。
  */
@@ -551,15 +551,21 @@ export function firstLookExpansion(
     });
     return expanded;
   };
-  /** 这一面（这一条线）数到够要展开到第几层。 */
+  /**
+   * 这一面（这一条线）展开到第几层：从最外层往里数，**第一个不少于 `FIRST_LOOK_DOTS` 个点的那一层**；都不到，就用**点最多的那一层**，一样多取最外面的。
+   * ~~都不到就全展开~~（CONTROL 12-23 返修 2，规则是他先前定错的）：折着的节点把底下几个时间点画在自己那一列上，展开以后各归各的列、同一行上并成一个，
+   * 点反而少了——样例书主线折着 5 个点，全展开只剩 3 个。
+   */
   const levelFor = (line: string | null) => {
     const depths = columnDepths(line);
     const deepest = Math.max(maxRowDepth, Math.max(-1, ...depths.values()) + 1);
-    for (let level = 0; level < deepest; level += 1) {
-      const axis = chronologyAxis(work, mode, { lineId: line ?? "", expanded: columnsAt(depths, level), rowExpanded: rowsAt(level) });
-      if (chartDotCount(axis) >= FIRST_LOOK_DOTS) return level;
+    let best = { level: 0, dots: -1 };
+    for (let level = 0; level <= deepest; level += 1) {
+      const dots = chartDotCount(chronologyAxis(work, mode, { lineId: line ?? "", expanded: columnsAt(depths, level), rowExpanded: rowsAt(level) }));
+      if (dots >= FIRST_LOOK_DOTS) return level;
+      if (dots > best.dots) best = { level, dots };
     }
-    return deepest;
+    return best.level;
   };
 
   const level = levelFor(lineId);

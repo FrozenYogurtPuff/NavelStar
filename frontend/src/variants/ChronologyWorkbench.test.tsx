@@ -33,15 +33,6 @@ const rowLabels = () =>
     (slot) => slot.textContent?.trim() ?? "",
   );
 
-/**
- * 计划节点序第一次进来展开到图上有东西可看（UIPOLISH 7，`firstLookExpansion`）：夹具那条主线全开也只有 3 个点，凑不够 8 个，于是全展开。
- * 下面那几条问的是「点一下开 / 收」本身，从根节点都收着的样子起：先把两颗展开着的根节点收起来（带子上那两颗「收起」）。
- */
-function foldRoots() {
-  // 里层先收（1.1 也展开着；只收 1 的话 1.1 照旧记着是开的，再展开 1 就直接露出 1.1.1）。
-  for (const name of ["收起 1.1 名册第三十七行", "收起 1 沈砚入巡夜司", "收起 2 青绫私信"]) fireEvent.click(screen.getByRole("button", { name }));
-}
-
 const toChapters = () =>
   fireEvent.click(screen.getByRole("button", { name: "全书章序" }));
 
@@ -97,27 +88,26 @@ describe("chronology chart", () => {
     expect(columns()).not.toContain("1 沈砚入巡夜司");
   });
 
-  it("starts on node order; a chart that cannot reach 8 marks opens all the way（UIPOLISH 7）", () => {
+  it("starts on node order, showing the current line's root nodes", () => {
     openChart();
-    // ~~一进来只有三个根节点~~：主线全开也只有 3 个点，第一次进来就全展开。
-    expect(columns()).toEqual(["1.1.1 墨点是谁点的", "2.1 南市放火", "3 当众揭穿"]);
-    expect(chart().querySelectorAll("[data-chart-mark]")).toHaveLength(3);
-    // 收起根节点就是原来那三列。
-    foldRoots();
     expect(columns()).toEqual(["1 沈砚入巡夜司", "2 青绫私信", "3 当众揭穿"]);
   });
 
-  it("does not open again what the author folded: leaving and coming back keeps it folded", () => {
+  /*
+    第一次进来展开到哪（UIPOLISH 7，`firstLookExpansion`）：夹具主线哪一层都不到 8 个点，停在点最多的那一层——就是根节点都收着那一层（展开以后父节点
+    自己那个时间点不再画，点反而少）。作者自己展开过的照旧记着：切走再切回来还是展开的。
+  */
+  it("keeps what the author opened: leaving the chart and coming back does not fold it again", () => {
     openChart();
-    foldRoots();
+    fireEvent.click(screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }));
+    expect(columns()).toContain("1.1 名册第三十七行");
     fireEvent.click(screen.getByRole("button", { name: "故事线" }));
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
-    expect(columns()).toEqual(["1 沈砚入巡夜司", "2 青绫私信", "3 当众揭穿"]);
+    expect(columns()).toContain("1.1 名册第三十七行");
   });
 
   it("hands an expanded node's column to its children", () => {
     openChart();
-    foldRoots();
     fireEvent.click(
       screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
     );
@@ -129,7 +119,6 @@ describe("chronology chart", () => {
 
   it("takes an expanded node back from the band", () => {
     openChart();
-    foldRoots();
     fireEvent.click(
       screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
     );
@@ -281,7 +270,6 @@ describe("chronology chart", () => {
 
   it("opens a plan node that has children rather than leaving the chart", () => {
     openChart();
-    foldRoots();
     fireEvent.click(screen.getByRole("button", { name: "2 青绫私信" }));
 
     // 还能展开就还是一组，点它是打开这一组,不是去某个地方。
@@ -353,7 +341,6 @@ describe("chronology chart", () => {
 
   it("remembers each mode's own expansion when switching back", () => {
     openChart();
-    foldRoots();
     fireEvent.click(
       screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
     );
@@ -390,7 +377,6 @@ describe("chronology chart", () => {
 
   it("widens columns to fit their labels instead of truncating everything", () => {
     openChart();
-    foldRoots();
     const narrow = Number(chart().getAttribute("width"));
     fireEvent.click(
       screen.getByRole("button", { name: "展开 1 沈砚入巡夜司" }),
