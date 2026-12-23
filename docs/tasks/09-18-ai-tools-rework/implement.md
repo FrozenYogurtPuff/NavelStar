@@ -3776,3 +3776,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 刀：UIPOLISH 18/18、EXPORTUSE 31/31、WRAPUP 21/21、CHAPTERSTATE 39/39（K30 第一轮红在打字那一句、没走到全书替换，CONTROL 查出来，换上改好的 spec 重打，红在 `toBe(4)` 得 8）。
   - QUIET_OK 15:41:34 → 四本真书备份 `20261223-154134-before-final-schema15`（integrity 全 ok）→ ff → 重起 8000（5174 200、`/packages/backups` 200、`/usage/books`、`/chapters/status`、`/today-words` 都在；books ALL_OK）。真书和备份逐行相同。`/work` 回 409 是定好的：书的格式比程序旧时启动不自动打开，留给作者点。另拷四份备份用新程序逐本打开：14 → 15、13 → 15，原有的行除版本记录外一行不差，新增 `chapter_status` 空表。没推送、没出包。
   - 合后查出、另派：切书算「改书」，没写过字的书切走也打一份「当天第一次改动前」、记下今天的起点，切回来显示「今日 0」。
+- **12-23 合入 `eb559bf`（main d6e98ed → 快进；SWITCHPOINT，be 3 个提交 + CONTROL 1 个；单子 `order-be-switchpoint` + `-a1`，「全部修改。」的小尾巴）**：
+  - 切书、新建、打开示例书不再算「改书」：没写过字的书切走切回，不多出一份「当天第一次改动前」，不显示「今日 0」；写过的书切走切回，数字照旧。换下来的那本改由 `auto_backup.Watcher.leave` 告诉自动备份补一份（刚打开、后台还没看过就被采纳改了又切走的那种，光去掉打点会漏，be 先探出来的）。前端单测总时限 30 → 60 秒。不动库版本。
+  - 门槛：be r1 @c23b60c：ruff 0 / mypy 0·387 / pytest 7006 / vitest 10092 / e2e 1096 过 1 红，**这一轮本身是 FAIL**。红的 `send-top.spec.ts`「说完还停在那儿」`scrollTop` 差 18。CONTROL 用探针查到：那一轮跑得慢（72 秒，平时 29–50 秒），说完时第 1 轮抬头的「刚刚」变成「1 分钟前」，400px 宽放不下、折成两行（16 → 34px），浏览器滚动锚定补 18，最新那一轮的卡顶一直在 10px——产品没动，测试量错了东西。改成量卡顶位置（eb559bf）：正常 5/5、拖慢到必折行 1/1（改前同样拖慢必红 18）；刀 2/2（一直跟着滚红在 `later.offset`，说完滚到底红在 `done.offset`；头一把红在更早一行，作废重打）。eb559bf 与 c23b60c 只差这一个 spec，没有别的文件引用它，别的 1096 条不重跑。原始记录 `worker-out/control/sendtop/`、`worker-out/switchpoint/`。
+  - be 的刀 10/10。QUIET_OK 17:49:26 → 四本真书备份 `20261223-174926-before-switchpoint`（integrity 全 ok）→ ff → 重起 8000（5174 200；books ALL_OK；真书和备份逐行相同；`/work` 409 同上一条，等作者点开）。没推送、没出包。
+  - be 清点出同一类、没改的：改设置（模型档案、作品文件夹、智能体人设、MCP 钥匙、技能开关等）当天第一次也会替开着的那本打点、记今日起点。做不做问作者。
