@@ -157,5 +157,6 @@ describe("310 章的书：竖条每打一个字不重画（PLAN 第 3.1 节）",
     expect(rendered).toEqual([]);
     fireEvent.click(within(strip()).getByRole("button", { name: "第100章 长夜92" }));
     expect(rendered.sort()).toEqual(["big91", "c1"].sort());
-  });
+    // 同 `timeline-scale.test.tsx`：机器满载时缺省的 30 秒不够（12-23 整门槛红过一次）。只防挂死。
+  }, 120_000);
 });

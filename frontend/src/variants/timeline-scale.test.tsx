@@ -217,5 +217,6 @@ describe("时间轴 · 240 个时间点", () => {
     await waitFor(() => expect(rowIds()).not.toContain(doomed));
     expect(screen.queryByRole("alert")).toBeNull();
     confirm.mockRestore();
-  });
+    // 平时十来秒；机器满载时慢两三倍，缺省的 30 秒不够（12-23 整门槛红过两次）。只防挂死，不是量快慢。
+  }, 120_000);
 });
