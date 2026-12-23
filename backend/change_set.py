@@ -803,6 +803,25 @@ def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[
         conn.close()
 
 
+def list_pending_items_elsewhere(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
+    """别的对话里还待处理的提议（显示中的轮次里的，口径同 `list_pending_thread_items`），按创建先后，每条多带一格 `threadId`。
+
+    `read_chapter` 的 `pending_elsewhere` 用（单子 WRAPUP 第 4 条「同一章点两次」）：同一条对话里待定的提议开场那一段列着、读工具叠着；
+    换了一条对话再收尾同一章，那几条两样都看不见，模型会照原样再提一遍。"""
+    conn = _open(package)
+    try:
+        rows = conn.execute(
+            f"SELECT i.*, s.thread_id AS owner_thread, {_original_column('i')} FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            f"WHERE s.thread_id<>? AND s.status='pending' AND i.status='pending' AND {live_sets('s')} "
+            "ORDER BY s.created_at, s.rowid, i.position",
+            (thread_id,),
+        ).fetchall()
+        owners = [str(row["owner_thread"]) for row in rows]
+        return [{**view, "threadId": owner} for view, owner in zip(_views(conn, rows), owners, strict=True)]
+    finally:
+        conn.close()
+
+
 def list_items(
     package: str | Path,
     set_id: str | None = None,

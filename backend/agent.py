@@ -136,6 +136,7 @@ from .change_set import (
     derived_from_item,
     family_items,
     get_item_in_thread,
+    list_pending_items_elsewhere,
     list_thread_items,
     validate_derived_from_item,
     version_label,
@@ -149,6 +150,7 @@ from .collab import (
     begin_round_on_thread,
     clear_round_running,
     first_request_size,
+    list_thread_summaries,
     load_history_layout,
     mark_round_running,
     model_replies,
@@ -1294,7 +1296,55 @@ def _read_chapter_result(deps: AgentDeps, chapter_id: str, paragraph_range: tupl
         chapter = next((one for one in deps.work.get("chapters", []) if str(one.get("id")) == str(result["chapter_id"])), None)
         summary = summary_reader(deps.package)(chapter) if chapter is not None else None
         result = {**result, "chapter_summary": summary if summary is not None else NO_SUMMARY}
+        if chapter is not None:
+            result = {**result, **pending_elsewhere(deps.work, deps.package, deps.thread_id, chapter, result.get("time"))}
     return result
+
+
+PENDING_ELSEWHERE_LIMIT = 20
+PENDING_ELSEWHERE_NOTE = (
+    "别的对话里还没处理、动到这一章的提议：这条对话里采纳、拒绝不了它们，书里也还没有它们的改动；和它们一样的不要再提，"
+    "回复里告诉作者在哪条对话里还待处理。"
+)
+
+
+def _touches_chapter(item: Mapping[str, Any], chapter: Mapping[str, Any], time_id: str | None) -> bool:
+    """别的对话里的一条待处理提议动没动到这一章：目标、内容里写着这一章的 id（章纲、节拍、正文、对应正文、拆合章……）；设定卡、关系卡那几类
+    写在这一章的故事时间那一刻（`at`、在场区间）；新建的卡、关系卡，名字（或别名）在这一章正文里出现。"""
+    chapter_id = str(chapter.get("id"))
+    blob = json.dumps([item.get("target"), item.get("payload")], ensure_ascii=False)
+    if f'"{chapter_id}"' in blob:
+        return True
+    kind = str(item.get("kind"))
+    if time_id is not None and kind.startswith(("card.", "relation.")) and f'"{time_id}"' in blob:
+        return True
+    if kind in {"card.add", "relation.add"}:
+        payload = item.get("payload")
+        names = [payload.get("title"), *(payload.get("aliases") or [])] if isinstance(payload, Mapping) else []
+        text = str(chapter.get("text", ""))
+        return any(isinstance(name, str) and len(name.strip()) >= 2 and name.strip() in text for name in names)
+    return False
+
+
+def pending_elsewhere(work: Mapping[str, Any], package: str | None, thread_id: str | None, chapter: Mapping[str, Any],
+                      time: Any) -> dict[str, Any]:
+    """`read_chapter` 回包里的 `pending_elsewhere`（单子 WRAPUP 第 4 条：同一章收尾第二次，上一次没处理的提议要看得到、不重复提）。
+
+    同一条对话里的待定提议不在这里：开场「还在待定的提议」那一段列着、读工具叠着。这里只补**别的对话里**的——换一条对话再收尾，那几条两样都看不见。
+    一条都没有就整格不出（不给每一次读章多加字）；最多列 `PENDING_ELSEWHERE_LIMIT` 条，另给总数。每条：哪一类、改的是谁、在哪条对话（标题，没有就是第一句）。
+    """
+    if package is None or thread_id is None:
+        return {}
+    time_id = time.get("id") if isinstance(time, Mapping) and isinstance(time.get("id"), str) else None
+    hits = [item for item in list_pending_items_elsewhere(package, thread_id) if _touches_chapter(item, chapter, time_id)]
+    if not hits:
+        return {}
+    labels = {str(one["threadId"]): str(one.get("title") or one.get("firstMessage") or "（没有标题）")[:30]
+              for one in list_thread_summaries(package)}
+    listed = [{"kind": str(item["kind"]), "target": _proposal_target_name(dict(work), item),
+               "thread": labels.get(str(item["threadId"]), "另一条对话")}
+              for item in hits[:PENDING_ELSEWHERE_LIMIT]]
+    return {"pending_elsewhere": listed, "pending_elsewhere_total": len(hits), "pending_elsewhere_note": PENDING_ELSEWHERE_NOTE}
 
 
 def lookup_name_tool(
