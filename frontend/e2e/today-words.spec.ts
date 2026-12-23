@@ -49,6 +49,8 @@ async function clickAfter(page: Page, needle: string) {
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       const at = (node.textContent ?? "").indexOf(needle);
       if (at < 0) continue;
+      // 那一句可能在屏幕外（样书第 3 章末句在 1440×900 下要往下滚）：先滚进来再量，点在屏幕外是空点。
+      node.parentElement?.scrollIntoView({ block: "center" });
       const range = document.createRange();
       range.setStart(node, at + needle.length - 1);
       range.setEnd(node, at + needle.length);
