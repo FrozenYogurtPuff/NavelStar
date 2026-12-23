@@ -812,6 +812,17 @@ export async function makeSamplePackage(world: World, packagePath: string): Prom
 }
 
 /**
+ * 同 `makeSamplePackage`，换一个作品名（书架上两本示例内容的书要分得开，`today-words.spec.ts` 切书那一条）。直接建，不经路由：
+ * ~~建完再 `PATCH /work` 改名~~——那是一笔写入，会替这本书记下今天的起点，用例要的正是「这本今天没改过」。
+ */
+export async function makeSamplePackageTitled(world: World, packagePath: string, title: string): Promise<void> {
+  await runPython(
+    ["-c", "import sys\nfrom backend.storage import create_package, sample_seed\ncreate_package(sys.argv[1], {**sample_seed(), 'title': sys.argv[2]})", packagePath, title],
+    childEnv(world.configHome, world.runFolder),
+  );
+}
+
+/**
  * 造一份**旧版本的 data 文件夹压成的 zip**（数据迁移要认的那种，作者 10-11）：最上层 `data/`；一本书 `data/<书名>.navelstar/`，
  * 书里作品名留空（书架上印的就是文件夹名）；设置里的作品文件夹指着 `oldWorksRoot`；带一份 `__MACOSX/`。
  *

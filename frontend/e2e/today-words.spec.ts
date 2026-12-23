@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { railItem } from "./lib/nav";
-import { startSampleWorld, type World } from "./lib/world";
+import { makeSamplePackage, makeSamplePackageTitled, startSampleWorld, type World } from "./lib/world";
 
 /**
  * 写作页章字数旁边的「今日 +N」（CHAPTERSTATE 第 2 节；CONTROL 12-23 要一条真浏览器的）。真后端、样书，不拦网络。
@@ -9,6 +10,9 @@ import { startSampleWorld, type World } from "./lib/world";
  * 2. 在正文末尾打「夜深了。」（不数空白，4 个字）：显示「今日 +4」，后端那一份起点也记下了。
  * 3. 刷新页面：数还是 +4（起点存在书的文件夹里，不只在页面里）。
  * 4. 全书替换「沈砚」→「霍临渊」（三处，全书多 3 个字）：数不变，还是 +4——替换不算写的字，只把起点跟着挪。
+ *
+ * 切书那一条（SWITCHPOINT，`routes/transfer.py`）：作品文件夹里两本示例内容的书，在书架上切来切去。
+ * ~~切书那一笔替开着的那本记下今天的起点~~：没写过的书切走再切回，章字数旁显示「今日 0」；现在切书不算改书，不显示。写过的那本切走切回，数照旧对。
  */
 
 const test = base.extend<{ world: World }>({
@@ -27,8 +31,9 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 } });
 
 type Today = { day: string; baseline: number | null; total: number };
-async function today(world: World): Promise<Today> {
-  const response = await fetch(`${world.backendBase}/today-words`);
+async function today(world: World, packagePath?: string): Promise<Today> {
+  const query = packagePath === undefined ? "" : `?package=${encodeURIComponent(packagePath)}`;
+  const response = await fetch(`${world.backendBase}/today-words${query}`);
   expect(response.ok).toBe(true);
   return (await response.json()) as Today;
 }
@@ -116,4 +121,48 @@ test("打字跟着变、刷新还对、全书替换不变", async ({ page, world
   const afterReplace = await today(world);
   expect(afterReplace.total - (afterReplace.baseline ?? 0)).toBe(4);
   await expect(badge(page)).toHaveText("今日 +4");
+});
+
+test("写过的书切走再切回「今日 +N」还对；没写过的书切走切回不显示「今日」", async ({ page, world }) => {
+  test.setTimeout(90_000);
+  const data = join(world.runFolder, "data");
+  const written = join(data, "巡夜录.navelstar");
+  const untouched = join(data, "青灯.navelstar");
+  await makeSamplePackage(world, written);
+  await makeSamplePackageTitled(world, untouched, "青灯");
+  const shelf = page.getByRole("list", { name: "这台机器上的作品" });
+  async function open(title: string) {
+    await page.getByRole("button", { name: "回到书架", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "选择作品" })).toBeVisible();
+    await shelf.getByRole("button", { name: new RegExp(`^${title}`) }).click();
+    await expect(page.getByRole("heading", { name: "选择作品" })).toHaveCount(0);
+    await openChapter(page, "青绫纸");
+    await expect(page.getByText(/^\d+ 字$/).first()).toBeVisible();
+  }
+
+  await page.goto("/");
+  // 写过的那本：打「夜深了。」，今日 +4。
+  await open("巡夜录");
+  await expect(badge(page)).toHaveCount(0);
+  await clickAfter(page, "可火光已经亮了。");
+  await page.keyboard.type(" 夜深了。");
+  await expect(badge(page)).toHaveText("今日 +4", { timeout: 15_000 });
+  await expect.poll(async () => (await chapterText(world, "c3")).endsWith("夜深了。")).toBe(true);
+
+  // 切到没写过的那本：不显示，它也没有起点。
+  await open("青灯");
+  await expect(badge(page)).toHaveCount(0);
+  expect((await today(world, untouched)).baseline).toBeNull();
+
+  // 切回写过的那本：还是 +4。
+  await open("巡夜录");
+  await expect(badge(page)).toHaveText("今日 +4", { timeout: 15_000 });
+  const back = await today(world, written);
+  expect(back.total - (back.baseline ?? 0)).toBe(4);
+
+  // 再切回没写过的那本（它已经被切走过一次）：照旧不显示、没有起点。
+  await open("青灯");
+  await expect(page.getByText(/^\d+ 字$/).first()).toBeVisible();
+  await expect(badge(page)).toHaveCount(0);
+  expect((await today(world, untouched)).baseline).toBeNull();
 });
