@@ -78,8 +78,10 @@ def test_the_same_thread_sees_them_through_the_existing_mechanism_not_this_field
 
 def test_nothing_pending_elsewhere_adds_nothing(seeded: Path) -> None:
     assert "pending_elsewhere" not in _read(seeded, NOW)
-    _earlier_wrapup(seeded)
-    assert "pending_elsewhere" not in _read(seeded, NOW, "c4"), "c4（空章）一条都没动到：整格不出"
+    # 别的对话里只有第 2 章的章纲：读第 1 章（t1、正文里没有那几样）一条都没动到，整格不出。
+    # ~~读 c4（空章）~~：c4 的故事时间顺延到 t3，t3 那一刻的设定卡更新照「这一章那一刻」真算动到它。
+    _propose(seeded, EARLIER, "propose_outline", scope="chapter", id="c2", outline="名册被点。")
+    assert "pending_elsewhere" not in _read(seeded, NOW, "c1"), "c1 一条都没动到：整格不出"
 
 
 def test_a_handled_proposal_drops_out(seeded: Path) -> None:
