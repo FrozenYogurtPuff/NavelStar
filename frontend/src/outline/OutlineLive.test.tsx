@@ -530,8 +530,9 @@ describe("大纲 · live 停在新添的节点上：节点详情画它", () => {
     expect(Array.from(dir?.querySelectorAll<HTMLElement>('[data-node-field-tag][data-diff="added"]') ?? []).map((one) => one.textContent)).toEqual(["↘ 下行"]);
     expect(marks(details().querySelector('[data-node-field="f-note"]'), "added")).toBe("火班是北衙的人");
     // 提议里没有的两格照新节点的样子空着。
-    // 前面那个是时钟图标（`Glyph`）。
-    expect(within(details()).getByLabelText("对应时间").textContent).toMatch(/^.未指定$/u);
+    // 前面那个是时钟图标（`Glyph`，12-23 起是画的、不占字：UIPOLISH 2）。
+    expect(within(details()).getByLabelText("对应时间").textContent).toBe("未指定");
+    expect(within(details()).getByLabelText("对应时间").querySelector('[data-icon="clock"]')).not.toBeNull();
     expect(within(details()).getByText("还没有对应正文")).toBeInTheDocument();
     // 只读：没有能打字的框、没有能写的按钮（删除、＋ 添加、选时间）。点 diff 那几格是「在协作栏里看提议」（`LiveHit`），同别处的 diff。
     expect(within(details()).queryAllByRole("textbox")).toHaveLength(0);

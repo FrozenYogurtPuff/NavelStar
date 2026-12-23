@@ -20,12 +20,11 @@ export function nextUndoStamp(): number {
   return clock;
 }
 
-function typingNow(): boolean {
-  const active = document.activeElement;
-  return (
-    active instanceof HTMLElement &&
-    (active.isContentEditable || active.tagName === "TEXTAREA" || active.tagName === "INPUT")
-  );
+const isTextField = (element: unknown): boolean =>
+  element instanceof HTMLElement && (element.isContentEditable || element.tagName === "TEXTAREA" || element.tagName === "INPUT");
+/** 这一下是不是打在一个打字的框里：焦点在框里，或者按键本身就落在框上（`event.target`；12-23 大纲也登记进这张表以后要两样都看，单子 UIPOLISH 返修 1）。 */
+function typingNow(event?: Event): boolean {
+  return isTextField(document.activeElement) || (event !== undefined && isTextField(event.target));
 }
 
 /**
@@ -52,7 +51,7 @@ function onKey(event: KeyboardEvent) {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
   if (event.key !== "z" && event.key !== "Z") return;
   if (claimed.has(event)) return;
-  if (typingNow()) return;
+  if (typingNow(event)) return;
   if (live.size === 0) return;
   event.preventDefault();
   runLatestUndo();
