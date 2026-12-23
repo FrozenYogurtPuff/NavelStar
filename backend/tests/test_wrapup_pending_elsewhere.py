@@ -176,3 +176,16 @@ def test_a_long_row_stays_under_the_limit(seeded: Path) -> None:
     assert len(row["changes"]) <= agent_module.PENDING_ELSEWHERE_CHANGE_LIMIT
     assert row["changes"].endswith("…")
 
+
+def test_a_card_counts_through_the_chapters_moment_and_brings_its_other_changes_along(seeded: Path) -> None:
+    """程录事不在第 3 章正文里：它在第 3 章那一刻（t3）的描述更新照「这一章那一刻」算上；同一张卡另一条补别名（「程大人」也不在正文里）单看认不上，
+    一张卡有一条算上、别的都算上，跟着列出来（修 2 第 1 条）。两条合一行。"""
+    _propose(seeded, EARLIER, "propose_card", action="set_description", id="k5", at="t3", description="程录事：这一夜在北衙值房。")
+    _propose(seeded, EARLIER, "propose_card", action="set_aliases", id="k5", aliases=["程大人"])
+    result = _read(seeded, NOW)
+    assert result["pending_elsewhere_total"] == 2
+    [row] = result["pending_elsewhere"]
+    assert row["target"] == "程录事"
+    assert sorted(row["kinds"]) == ["card.description", "card.fields"]
+    assert "别名：程大人" in row["changes"]
+
