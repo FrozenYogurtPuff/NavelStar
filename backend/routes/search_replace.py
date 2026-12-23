@@ -19,6 +19,7 @@ from ..book_replace import (
     BookReplaceStale,
     BookReplaceUndone,
 )
+from ..daily_words import not_writing
 from ..response_models import SearchResults
 from ..search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from ..storage import load_work
@@ -56,7 +57,10 @@ def register(app: FastAPI) -> None:
     @app.post("/book-replace", response_model=None, responses={200: {"model": BookReplaceResult}, 409: {"model": BookReplaceStale}})
     @takes_history_point
     def post_book_replace(body: BookReplaceBody, package: str | None = None) -> Any:
-        return _book_replace.replace_book(str(selected_package(package)), body)
+        # 全书替换不算今天写的字（CHAPTERSTATE 第 2 节）：换完前后全书差多少，「今日」的起点挪多少；撤销同。
+        target = str(selected_package(package))
+        with not_writing(target):
+            return _book_replace.replace_book(target, body)
 
     @app.post(
         "/book-replace/{replace_id}/undo", response_model=None,
@@ -64,4 +68,6 @@ def register(app: FastAPI) -> None:
     )
     @takes_history_point
     def post_book_replace_undo(replace_id: str, package: str | None = None) -> Any:
-        return _book_replace.undo_replace(str(selected_package(package)), replace_id)
+        target = str(selected_package(package))
+        with not_writing(target):
+            return _book_replace.undo_replace(target, replace_id)

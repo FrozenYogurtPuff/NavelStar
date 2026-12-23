@@ -564,6 +564,8 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/settings/mcp/confirm"): ("McpConnectionResponse", {"key", "path", "url", "dataDir", "confirmElicit"}),
         # MCP 第一步 1a-2：推送那一头比 revision 的小接口；作者在网页上批准外部对话里的交接单。
         ("get", "/work/revision"): ("WorkRevisionResponse", {"revision", "generation"}),
+        # 今天写了多少字（CHAPTERSTATE 第 2 节）。
+        ("get", "/today-words"): ("TodayWords", {"day", "baseline", "total"}),
         ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve"): ("AgentHandoff", {"id", "version", "status", "handoff"}),
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),

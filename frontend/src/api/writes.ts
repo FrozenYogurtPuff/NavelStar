@@ -2419,6 +2419,22 @@ function isChapterDeleteImpact(value: unknown): value is ChapterDeleteImpact {
  * 读不回来时**不许当成 0**：那是把一次「不知道」画成了「没事」。调用点照
  * `ExistenceHost.tsx` 的做法，仍然摆确认，在框里明说这次没能算出来。
  */
+export type TodayWords = components["schemas"]["TodayWords"];
+
+function isTodayWords(value: unknown): value is TodayWords {
+  return (
+    isObject(value) &&
+    typeof field(value, "day") === "string" &&
+    (field(value, "baseline") === null || typeof field(value, "baseline") === "number") &&
+    typeof field(value, "total") === "number"
+  );
+}
+
+/** 今天写了多少字的起点（CHAPTERSTATE 第 2 节，`GET /today-words`）：今天没改过这本书是 `baseline: null`。 */
+export async function fetchTodayWords(): Promise<Fetched<TodayWords>> {
+  return checked(await request("/today-words", "GET"), isTodayWords, "今日字数");
+}
+
 export async function fetchChapterDeleteImpact(
   chapterId: string,
 ): Promise<Fetched<ChapterDeleteImpact>> {

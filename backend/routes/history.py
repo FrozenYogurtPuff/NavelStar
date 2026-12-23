@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, model_validator
 
 from ..app_requests import StrictRequest
+from ..daily_words import not_writing
 from ..history import (
     ITEM_SOURCES,
     MAX_ITEM_ID_LENGTH,
@@ -508,9 +509,11 @@ def register(app: FastAPI) -> None:
         牵连没勾全 409 `needs_more`（带 `needs`）；拿不回 409 `cannot_take_back`（`detail` 一句人话）。规矩见 `history_item.py` 文件头。"""
         from ..history_item import TakeBackRefused, take_back_item
 
+        # 从历史里拿回一样也是「还原旧版本」，不算今天写的字（CHAPTERSTATE 第 2 节）：前后全书差多少，起点挪多少。
+        target = str(selected_package(package))
         try:
-            return take_back_item(str(selected_package(package)), version_id, body.kind, body.id,
-                                  [(one.kind, one.id) for one in body.also or []])
+            with not_writing(target):
+                return take_back_item(target, version_id, body.kind, body.id, [(one.kind, one.id) for one in body.also or []])
         except TakeBackRefused as refused:
             return JSONResponse(status_code=409, content=refused.body())
 
@@ -568,7 +571,9 @@ def register(app: FastAPI) -> None:
     @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def post_chapter_take_back(version_id: str, chapter_id: str, package: str | None = None) -> dict[str, Any]:
         """「只拿回这一章」：先存「还原前」，再把这一章的正文和节拍一趟换回那一份的样子（规矩见 `take_back.py` 文件头）。"""
-        return take_back_chapter(str(selected_package(package)), chapter_id, version_id)
+        target = str(selected_package(package))
+        with not_writing(target):  # 同上：拿回一章的旧正文不算今天写的字
+            return take_back_chapter(target, chapter_id, version_id)
 
     @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
     @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
@@ -595,4 +600,7 @@ def register(app: FastAPI) -> None:
     )
     @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
-        return restore_version(str(selected_package(package)), version_id)
+        # 还原旧版本不算今天写的字（CHAPTERSTATE 第 2 节）：前后全书差多少，「今日」的起点挪多少。
+        target = str(selected_package(package))
+        with not_writing(target):
+            return restore_version(target, version_id)

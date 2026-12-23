@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from starlette.staticfiles import NotModifiedResponse
 
-from . import auto_backup, autosave
+from . import auto_backup, autosave, daily_words
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -123,6 +123,8 @@ async def history_write_guard(request: Request) -> None:
                     Path(package).name,
                     type(exc).__name__,
                 )
+            # 今天写了多少字的起点（CHAPTERSTATE 第 2 节，`daily_words`）：当天第一次改书之前记下那一刻的全书字数，同上面那个点；记不成照样往下写。
+            daily_words.ensure_today_quietly(package)
             # 写作中每小时自动存一份（单 31 第一步 ④，`autosave`）：只看一眼时间，要存就另起线程等这一笔写完再存，不挡这一笔。
             autosave.after_write(package)
             # 备份到作者指定的另一个文件夹（`auto_backup`，BACKUP2）：~~这里看间隔、起线程~~——采纳、`/mcp` 不经过这里。改成后台按内容比对

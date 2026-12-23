@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..app_requests import StrictRequest
 from ..collab import read_ai_mode, set_ai_mode
+from ..daily_words import today as today_words
 from ..data_migration import app_changelog, app_version
 from ..events import parse_last_id as parse_last_event_id
 from ..events import stream as event_stream
@@ -28,6 +29,7 @@ from ..response_models import (
     AppVersionResponse,
     LockToggleResponse,
     RevisionResponse,
+    TodayWords,
     UpdateSeenResponse,
     UpdateStatus,
     Work,
@@ -67,6 +69,11 @@ def register(app: FastAPI) -> None:
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
+
+    @app.get("/today-words", response_model=None, responses={200: {"model": TodayWords}})
+    def get_today_words(package: str | None = None) -> dict[str, Any]:
+        """今天写了多少字（CHAPTERSTATE 第 2 节，`daily_words`）：今天的起点和此刻的全书字数。只读：今天还没改过书就是 `baseline: null`，不替它记。"""
+        return today_words(selected_package(package))
 
     # 推送那一头的两条（设计 docs/ai-decide/design-mcp.md 第四节）：`/events` 是流，`/work/revision` 是断线重连、切回前台时比一次用的小接口
     # （整本 `GET /work` 太重：最大那本书读一次约 80 ms）。

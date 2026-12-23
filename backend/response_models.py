@@ -158,6 +158,15 @@ class Chapter(ResponseModel):
     text: str
 
 
+class TodayWords(ResponseModel):
+    """`GET /today-words`（CHAPTERSTATE 第 2 节）：今天是哪一天（这台机器的本地日历，`YYYY-MM-DD`）、今天的起点（全书正文字数，今天还没改过这本书是
+    `null`）、此刻存下的全书字数。「今日 +N」= 全书字数 − 起点，前端拿自己手上那一份（含还没存下去的草稿）现减。"""
+
+    day: str
+    baseline: int | None
+    total: int
+
+
 class SearchHit(ResponseModel):
     """一条命中：哪一张（`kind` + `id`）、哪一格（`field`，字段值那一条另有 `fieldId` / `fieldName`）、哪一刻（`timePointId`）。"""
 

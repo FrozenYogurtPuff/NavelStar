@@ -214,6 +214,7 @@ import { imeComposing } from "../ime";
 import { ChapterNameField } from "./NameField";
 import { RowMenu, useRowMenu } from "./RowMenu";
 import { ChapterStatusMark, ChapterStatusPicker } from "./ChapterStatusMark";
+import { TodayWords } from "./TodayWords";
 import { chapterMenuItems } from "./chapterMenu";
 import { useStructureEdits, volumeMenuItems } from "./structureEdits";
 import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
@@ -8008,8 +8009,12 @@ export function WriteSurface() {
                 */}
                 {/* 悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。 */}
                 {/* ~~字数旁边：本章总览~~——作者 11-15 挪到右边那三行的第三行（见下面）。 */}
-                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-(color:--c-9b9086)">
-                  {manuscriptCharacterCount(text, 0, text.length)} 字
+                <span className="flex shrink-0 items-baseline gap-2">
+                  <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-(color:--c-9b9086)">
+                    {manuscriptCharacterCount(text, 0, text.length)} 字
+                  </span>
+                  {/* 今天写了多少字（CHAPTERSTATE 第 2 节）：这本书今天正文净多了多少，没动过不画。预览提议时不给（那时看的不是作者自己的稿子）。 */}
+                  {!previewing && <TodayWords />}
                 </span>
               </div>
             </div>

@@ -578,7 +578,21 @@ def import_manuscript(
     overrides: Mapping[int, str] | None = None,
     filename: str | None = None,
 ) -> dict[str, Any]:
-    """Append a split manuscript in one SQLite transaction."""
+    """Append a split manuscript in one SQLite transaction.
+
+    导入 TXT / Word 不算今天写的字（CHAPTERSTATE 第 2 节）：导进来多少字，「今日」的起点就挪多少（`daily_words.not_writing`）。"""
+    from .daily_words import not_writing
+
+    with not_writing(package):
+        return _import_manuscript(package, text, overrides, filename)
+
+
+def _import_manuscript(
+    package: str | Path,
+    text: str,
+    overrides: Mapping[int, str] | None = None,
+    filename: str | None = None,
+) -> dict[str, Any]:
     def new_ulid() -> str:
         alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
         value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")

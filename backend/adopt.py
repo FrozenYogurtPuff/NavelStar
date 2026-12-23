@@ -700,6 +700,9 @@ def _session_point(package: str) -> None:
         ensure_session_snapshot(package)
     except (OSError, sqlite3.DatabaseError, ValueError) as exc:
         _LOG.warning("session history snapshot skipped for package=%s reason=%s", Path(package).name, type(exc).__name__)
+    # 今天写了多少字的起点（CHAPTERSTATE 第 2 节）：采纳 AI 的也算写的字，起点记在采纳之前（同中间件那一处）。
+    from .daily_words import ensure_today_quietly
+    ensure_today_quietly(package)
 
 
 # ---------------------------------------------------------------------------
