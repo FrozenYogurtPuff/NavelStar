@@ -75,11 +75,11 @@ describe("用量 · 换算", () => {
     ]);
   });
 
-  it("一格怎么写：全不知道写「不知道」；除了没有记录的那几轮还有不知道的，说几轮", () => {
+  it("一格怎么写：全没回写「无数据」；除了没有记录的那几轮还有没回的，说几轮", () => {
     const partly = row("m", 4, { unrecordedRounds: 1, inputTokens: cell(1234, 1), cacheReadTokens: cell(5, 3), cacheWriteTokens: cell(0, 4) });
     expect(cellText(partly, "inputTokens")).toEqual({ value: "1,234", note: null });
-    expect(cellText(partly, "cacheReadTokens")).toEqual({ value: "5", note: "2 轮不知道" });
-    expect(cellText(partly, "cacheWriteTokens")).toEqual({ value: "不知道", note: null });
+    expect(cellText(partly, "cacheReadTokens")).toEqual({ value: "5", note: "2 轮无数据" });
+    expect(cellText(partly, "cacheWriteTokens")).toEqual({ value: "无数据", note: null });
   });
 
   it("单价那一格：空是没填，认不出的存不了", () => {
@@ -163,9 +163,11 @@ describe("用量 · 那一页", () => {
     const line = within(book).getByRole("row", { name: /m-alpha/ });
     expect(within(line).getByText("1 轮没有记录")).toBeInTheDocument();
     expect(line.querySelector('[data-usage-cell="inputTokens"]')?.textContent).toBe("2,000,000");
-    expect(line.querySelector('[data-usage-cell="cacheReadTokens"]')?.textContent).toBe("500,0001 轮不知道");
-    expect(line.querySelector('[data-usage-cell="cacheWriteTokens"]')?.textContent).toBe("不知道");
+    expect(line.querySelector('[data-usage-cell="cacheReadTokens"]')?.textContent).toBe("500,0001 轮无数据");
+    expect(line.querySelector('[data-usage-cell="cacheWriteTokens"]')?.textContent).toBe("无数据");
     expect(line.querySelector('[data-usage-cell="rounds"]')?.textContent).toBe("3");
+    // 「输入」照服务商报的总数，抬头悬停说「含缓存」（CONTROL 12-23）。
+    expect(within(book).getByRole("columnheader", { name: "输入" })).toHaveAttribute("title", "含缓存");
     // 没填单价：没有金额那一列。
     expect(screen.queryByRole("columnheader", { name: "金额" })).toBeNull();
     const total = screen.getByRole("region", { name: "合计" });

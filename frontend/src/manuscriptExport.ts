@@ -95,7 +95,7 @@ export const MANUSCRIPT_FILES_LABELS: Readonly<Record<ManuscriptFiles, string>> 
   chapters: "每章一个文件",
 };
 export const MANUSCRIPT_EXPORT_CONFIRM = "导出";
-export const MANUSCRIPT_EXPORT_FILES_NOTE = "每章一个文件时下载一个 zip。";
+export const MANUSCRIPT_EXPORT_FILES_NOTE = "每章一个文件时，下载的是 ZIP 压缩包。";
 
 /** 上次选的记在这台电脑的浏览器里（只记这一把钥匙）。 */
 export const MANUSCRIPT_EXPORT_KEY = "navelstar.manuscript-export";

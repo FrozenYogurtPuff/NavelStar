@@ -19,6 +19,8 @@ export type UsagePrice = Omit<UsagePriceEntry, "model">;
 
 export const USAGE_COLUMNS = ["模型", "输入", "输出", "缓存读", "缓存写", "轮数"] as const;
 export const USAGE_AMOUNT_COLUMN = "金额";
+/** 「输入」那一列抬头悬停的那一句：服务商报的总数，含缓存读、缓存写的那部分（CONTROL 12-23）。 */
+export const USAGE_INPUT_HINT = "含缓存";
 export const USAGE_TOTAL_TITLE = "合计";
 export const USAGE_PRICES_TITLE = "单价";
 export const USAGE_PRICES_UNIT = "每百万 token";
@@ -26,8 +28,8 @@ export const USAGE_LOADING = "正在读取…";
 export const USAGE_UNREADABLE = "读取失败：这本书的协作记录打不开。";
 export const USAGE_EMPTY_MONTH = "这个月没有用量。";
 export const USAGE_NO_BOOKS = "书架上没有书。";
-export const USAGE_UNKNOWN = "不知道";
-export const USAGE_UNKNOWN_MODEL = "未记录模型";
+export const USAGE_UNKNOWN = "无数据";
+export const USAGE_UNKNOWN_MODEL = "未知模型";
 export const USAGE_PREVIOUS_MONTH = "上个月";
 export const USAGE_NEXT_MONTH = "下个月";
 export const USAGE_PRICE_FIELDS = [
@@ -170,7 +172,7 @@ export function combineRows(books: readonly (readonly UsageModelRow[])[]): Usage
 
 /**
  * 这一行照这份单价花了多少（单价是每百万 token）。输入、输出的单价有一样没填就算不出来：`null`。
- * 「k 轮不知道」的那几轮没有数，金额里不含它们（那一行旁边写着「N 轮没有记录」）。
+ * 「k 轮无数据」的那几轮没有数，金额里不含它们（那一行旁边写着「N 轮没有记录」）。
  */
 export function amountOf(row: UsageModelRow, price: UsagePrice | undefined): number | null {
   if (price === undefined || price.input === null || price.output === null) return null;
@@ -213,13 +215,13 @@ export function formatTokens(count: number): string {
 }
 
 /**
- * 一格 token 怎么写：这一格每一轮都不知道是「不知道」；有几轮不知道（除了整轮没有记录的那几轮，那个数写在行上）就在数后面说「k 轮不知道」。
+ * 一格 token 怎么写：这一格每一轮服务商都没回是「无数据」；有几轮没回（除了整轮没有记录的那几轮，那个数写在行上）就在数后面说「k 轮无数据」（CONTROL 12-23 定的字）。
  */
 export function cellText(row: UsageModelRow, key: TokenKey): { value: string; note: string | null } {
   const one = row[key];
   if (one.unknownRounds >= row.rounds) return { value: USAGE_UNKNOWN, note: null };
   const extra = one.unknownRounds - row.unrecordedRounds;
-  return { value: formatTokens(one.total), note: extra > 0 ? `${extra} 轮不知道` : null };
+  return { value: formatTokens(one.total), note: extra > 0 ? `${extra} 轮无数据` : null };
 }
 
 export function modelLabel(model: string): string {

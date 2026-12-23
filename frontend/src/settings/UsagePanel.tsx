@@ -19,6 +19,7 @@ import {
   USAGE_COLUMNS,
   USAGE_CURRENCY_LABEL,
   USAGE_EMPTY_MONTH,
+  USAGE_INPUT_HINT,
   USAGE_LOADING,
   USAGE_NEXT_MONTH,
   USAGE_NO_BOOKS,
@@ -212,7 +213,12 @@ function UsageTable({
       <thead>
         <tr className="border-b border-(color:--c-e1d8ce) text-[12px] text-(color:--c-8a8078)">
           {USAGE_COLUMNS.map((column, index) => (
-            <th key={column} scope="col" className={`py-1.5 font-medium ${index === 0 ? "w-[28%] text-left" : "text-right"}`}>
+            <th
+              key={column}
+              scope="col"
+              title={column === "输入" ? USAGE_INPUT_HINT : undefined}
+              className={`py-1.5 font-medium ${index === 0 ? "w-[28%] text-left" : "text-right"}`}
+            >
               {column}
             </th>
           ))}

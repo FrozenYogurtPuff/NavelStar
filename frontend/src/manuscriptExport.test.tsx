@@ -252,7 +252,7 @@ describe("导出整书 · 那个小框（EXPORTUSE）", () => {
     let dialog = openDialog();
     fireEvent.click(within(dialog).getByRole("radio", { name: "Word" }));
     fireEvent.click(within(dialog).getByRole("radio", { name: "每章一个文件" }));
-    expect(within(dialog).getByText("每章一个文件时下载一个 zip。")).toBeInTheDocument();
+    expect(within(dialog).getByText("每章一个文件时，下载的是 ZIP 压缩包。")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: MANUSCRIPT_EXPORT_CONFIRM }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(calls).toContainEqual({ method: "GET", url: "/api/export/manuscript?format=docx&files=chapters" });
