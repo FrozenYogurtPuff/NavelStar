@@ -58,7 +58,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, Field
 
-from . import book_map, open_threads, organizer_store
+from . import book_map, open_threads, organizer_store, spend
 from . import settings as _settings
 from .organizer_store import Digest
 from .run_errors import (
@@ -498,6 +498,12 @@ class Organizer:
             raise OrganizerModelMissing("organizer profile has no base url")
         return self._model
 
+    async def _spent(self, kind: spend.SpendKind, selection: Selection, result: Any) -> None:
+        """用量（EXPORTUSE）：整理层问了一次模型、回来了，记一行（记进这本书的协作库，不记进 `derived/`：那里坏了会整个重建）。"""
+        provider, model_name, _ = selection
+        await asyncio.to_thread(spend.record, self.package, kind, model_name, result.all_messages(),
+                                profile_id=str(provider.get("id") or "") or None)
+
     async def _ask(self, selection: Selection, key: tuple[str, ...], prompt: str) -> ChapterDigestOutput:
         from pydantic_ai import Agent, ModelRetry
 
@@ -511,6 +517,7 @@ class Organizer:
             return output
 
         result = await tidy.run(prompt, model_settings=model_settings(effort))
+        await self._spent("organizer_digest", selection, result)
         return result.output
 
     async def _organize(self, book: Sequence[ChapterText], digests: dict[str, Digest], chapter: ChapterText,
@@ -586,7 +593,9 @@ class Organizer:
         try:
             grouper = Agent(self._model_for(selection, key), output_type=name_index.NameGroupingOutput,
                             instructions=name_index.instructions(), retries=0)
-            output = (await grouper.run(prompt, model_settings=model_settings(effort))).output
+            answered = await grouper.run(prompt, model_settings=model_settings(effort))
+            await self._spent("organizer_names", selection, answered)
+            output = answered.output
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - 同索引一章：记下、照规矩退避 / 停下，不往外抛
@@ -666,7 +675,9 @@ class Organizer:
                     raise ModelRetry("summary 是空的")
                 return output
 
-            output = (await summarizer.run(prompt, model_settings=model_settings(effort))).output
+            answered = await summarizer.run(prompt, model_settings=model_settings(effort))
+            await self._spent("organizer_map", selection, answered)
+            output = answered.output
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - 同索引一章：记下、照规矩退避 / 停下，不往外抛
@@ -707,7 +718,9 @@ class Organizer:
         try:
             recorder = Agent(self._model_for(selection, key), output_type=open_threads.output_type(ids, earlier),
                              instructions=open_threads.instructions(), retries=0)
-            output = (await recorder.run(prompt, model_settings=model_settings(effort))).output
+            answered = await recorder.run(prompt, model_settings=model_settings(effort))
+            await self._spent("organizer_ledger", selection, answered)
+            output = answered.output
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - 同索引一章：记下、照规矩退避 / 停下，不往外抛

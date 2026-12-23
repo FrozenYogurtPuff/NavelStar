@@ -30,6 +30,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from . import spend
 from .collab import (
     _connect,
     _now,
@@ -303,7 +304,8 @@ async def _ai_block(package: str | Path, thread_id: str, rounds: Sequence[Sequen
     """这条对话的模型归纳新压进去的那几轮：回（这一块的字，用量，模型名）。`previous` 是上一份 AI 块：在它后面补写，不改写它。"""
     from pydantic_ai import Agent
 
-    model = summary_model(_choice_of(package, thread_id))
+    choice = _choice_of(package, thread_id)
+    model = summary_model(choice)
     if model is None:
         raise RuntimeError("没有能用的模型")
     first, last = numbers[0], numbers[-1]
@@ -312,6 +314,9 @@ async def _ai_block(package: str | Path, thread_id: str, rounds: Sequence[Sequen
         ask.append(f"前面第 1–{first - 1} 轮已经整理过（下面「上一份」），这一次只补写第 {first}–{last} 轮的，不重复、不改写上一份。\n上一份：\n{previous}")
     ask.append(_transcript(rounds, numbers))
     result = await asyncio.wait_for(Agent(model, instructions=SUMMARY_INSTRUCTIONS).run("\n\n".join(ask)), AI_TIMEOUT_SECONDS)
+    # 用量（EXPORTUSE）：问了模型就记一行，换不换得上（太长、对不上书、中途改了）都花了钱。`thread_summary` 那几格照旧（只有换上的那一份有）。
+    profile_id = str(choice["model"]).split(":", 1)[0] if choice is not None and ":" in str(choice.get("model") or "") else None
+    await asyncio.to_thread(spend.record, package, "compaction", spend.model_name_of(model), result.all_messages(), profile_id=profile_id)
     usage = result.usage
     reported = bool(usage.input_tokens or usage.output_tokens)
     text = str(result.output).strip()

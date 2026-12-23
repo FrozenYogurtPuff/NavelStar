@@ -327,8 +327,8 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   // 「正文排版」（单子 order-1119-layout-text B 第 1 条，11-19）紧跟「外观」。
   // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
   // 「关于」（EXP-BATCH46 第 2 条，12-09）排在「开发者」后面、通用那一组最后。
-  // 「快捷键」（FINDWRITE 第 6 节，12-23）排在「作品文件夹」后面、「开发者」前面。
-  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "快捷键", "开发者", "关于"]);
+  // 「快捷键」（FINDWRITE 第 6 节，12-23）排在「作品文件夹」后面、「开发者」前面。「用量」（EXPORTUSE，12-23）紧跟「作品文件夹」。
+  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "用量", "快捷键", "开发者", "关于"]);
   for (const [id, title] of [
     ["rules", "写作守则"],
     ["appearance", "外观"],
@@ -338,6 +338,7 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
     ["skills", "技能"],
     ["persona", "智能体人设"],
     ["works", "作品文件夹"],
+    ["usage", "用量"],
     ["shortcuts", "快捷键"],
     ["developer", "开发者"],
     ["about", "关于"],

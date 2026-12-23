@@ -574,6 +574,11 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/skills/{skill_id}/enabled"): ("SkillSummary", {
             "id", "name", "description", "source", "folder", "enabled", "mode", "error", "manageIn", "ruleCount",
         }),
+        # 设置里「用量」那一页（EXPORTUSE 第 2 节，`backend/routes/usage.py`）。
+        ("get", "/usage/books"): ("UsageBooks", {"month", "books"}),
+        ("get", "/usage/book"): ("UsageBook", {"name", "title", "month", "unreadable", "rows"}),
+        ("get", "/usage/prices"): ("UsagePrices", {"prices"}),
+        ("put", "/usage/prices"): ("UsagePrices", {"prices"}),
     }
     client = TestClient(create_app(seeded))
     settings_model_keys = set(client.get("/settings/model").json())

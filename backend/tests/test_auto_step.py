@@ -389,3 +389,25 @@ def test_the_before_auto_snapshot_is_labelled_by_the_backend(seeded: Path) -> No
     assert response.json()["label"] == BEFORE_AUTO_LABEL == "全自动模式开始前"
     assert client.post("/history", json={"source": "before-auto", "label": "我自己起的名"}).status_code == 422
     assert [row["label"] for row in client.get("/history").json()] == ["全自动模式开始前"]
+
+
+def test_the_stand_in_call_is_counted_in_usage(book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
+    """用量（EXPORTUSE）：替身问一次模型记一行 `spend_record`（auto_step）；失败的那一次没回用量、不记。变异点：替身那一次不记。"""
+    import sqlite3
+
+    package, client = book
+    _stand_in(monkeypatch, _StandIn({"decisions": [], "next": SAY}))
+    assert _step(client).status_code == 200
+    failing = _StandIn({"decisions": [], "next": SAY})
+    failing.error = ModelHTTPError(status_code=500, model_name="x")
+    _stand_in(monkeypatch, failing)
+    assert _step(client, step=2).status_code == 502
+    conn = sqlite3.connect(package / "collab.sqlite3")
+    try:
+        rows = conn.execute("SELECT kind, model, calls, input_tokens, output_tokens FROM spend_record").fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == 1
+    kind, model, calls, input_tokens, output_tokens = rows[0]
+    assert (kind, model, calls) == ("auto_step", "function:counted:", 1)
+    assert input_tokens > 0 and output_tokens > 0

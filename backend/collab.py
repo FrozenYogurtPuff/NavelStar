@@ -438,6 +438,19 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           at TEXT NOT NULL, tool_name TEXT NOT NULL, arguments_json TEXT NOT NULL, why TEXT NOT NULL,
           client_name TEXT
         );
+        -- 用量（EXPORTUSE，设置里「用量」那一页，`usage_summary.py`）：对话、写正文、按人设改写、起标题各有自己那张表（上面），这里记别的花钱的那几次：
+        -- `kind` 是 compaction（压缩，每一次问了模型都记，不管换没换上）/ auto_step（全自动替身那一步）/ organizer_digest、organizer_names、
+        -- organizer_map、organizer_ledger（整理层：章摘要、名字索引、全书地图、伏笔账）。整理层的库在 `derived/`、坏了整个重建，所以记在这里不记在那里。
+        -- `model` 是发请求的那个模型名（同 `round_model.model`），`profile_id` 是哪一档（知道才记）；四样 token NULL = 服务商没回（不知道）；`ended_at` 是
+        -- 那一次回来的时刻（UTC，`_now()`）。不挂对话（没有 thread_id / round_id）：导出作品包时删掉的对话那一刀不碰它。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS spend_record (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL,
+          model TEXT, profile_id TEXT,
+          calls INTEGER NOT NULL,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+          ended_at TEXT NOT NULL
+        );
         """
     )
     # **没建全的一笔事务写完**（12-23 三单合一的门槛 gate-2 红过一次）：~~一句一句各自提交~~——新书第一次打开要建三十几张表和索引，回滚日志模式下

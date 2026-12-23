@@ -51,6 +51,7 @@ from .routes import (
     settings,
     timeline,
     transfer,
+    usage,
     work,
     world,
 )
@@ -354,6 +355,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     search_replace.register(app)
     transfer.register(app)
     settings.register(app)
+    usage.register(app)
     collab.register(app)
     history.register(app)
     proposals.register(app)

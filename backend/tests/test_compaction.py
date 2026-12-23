@@ -571,3 +571,31 @@ def test_auto_compression_that_failed_waits_for_the_thread_to_grow_and_stops_aft
     summary.boom = None
     assert _c().compact_now(seeded, T, "manual")["outcome"] == "replaced"
     assert _c()._auto_failures(seeded, T) == (0, None)
+
+
+def _spend_rows(package: Path, kind: str) -> list[sqlite3.Row]:
+    conn = sqlite3.connect(package / "collab.sqlite3")
+    conn.row_factory = sqlite3.Row
+    try:
+        return conn.execute("SELECT * FROM spend_record WHERE kind = ? ORDER BY id", (kind,)).fetchall()
+    finally:
+        conn.close()
+
+
+def test_every_compaction_that_asked_the_model_is_counted_in_usage_even_when_it_is_not_used(
+    seeded: Path, script: _Script, summary: _Summary, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """用量（EXPORTUSE）：问了模型就记一行（`spend_record`），换没换上都算；没问到（报错）不记。变异点：只有换上的那一次才记。"""
+    client = TestClient(create_app(seeded))
+    _five_rounds(seeded, script, client)
+    _lines_keeping_two(seeded, monkeypatch)
+    summary.reply = "很长的归纳。" * 20_000
+    assert _c().compact_now(seeded, T, "manual")["outcome"] == "not_shorter"
+    summary.reply, summary.boom = "不会用到", RuntimeError("connection reset by peer")
+    assert _c().compact_now(seeded, T, "manual")["outcome"] == "failed"
+    summary.boom, summary.reply = None, "第 2 轮：作者要第一章收得更冷。"
+    assert _c().compact_now(seeded, T, "manual")["outcome"] == "replaced"
+    rows = _spend_rows(seeded, "compaction")
+    assert len(rows) == 2
+    assert all(row["calls"] == 1 and row["input_tokens"] and row["output_tokens"] for row in rows)
+    assert {row["model"] for row in rows} == {"function:answer:"}

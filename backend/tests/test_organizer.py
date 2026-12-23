@@ -782,3 +782,20 @@ def test_the_organizer_follows_the_open_book(tmp_path: Path, tidy, monkeypatch: 
         assert supervisor.worker is not None and supervisor.worker.package == (root / "乙.navelstar").resolve()
     # 关程序：后台那一个停了。
     assert app.state.organizer.worker is None
+
+
+def test_every_organizer_call_is_counted_in_the_book_s_usage_not_in_derived(book: Path, tidy) -> None:
+    """用量（EXPORTUSE）：整理层问一次模型记一行，记在这本书的协作库（`spend_record`），不记进 `derived/`。变异点：章摘要那一次不记。"""
+    import sqlite3
+
+    model, _ = tidy
+    _settings()
+    clock = _Clock()
+    assert _drain(Organizer(book, clock=clock), clock) == 3
+    conn = sqlite3.connect(book / "collab.sqlite3")
+    try:
+        rows = conn.execute("SELECT kind, model, profile_id, calls, input_tokens, output_tokens FROM spend_record ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    assert [row[:4] for row in rows] == [("organizer_digest", "tidy", "a", 1)] * len(model.prompts) == [("organizer_digest", "tidy", "a", 1)] * 3
+    assert all(row[4] > 0 and row[5] > 0 for row in rows)

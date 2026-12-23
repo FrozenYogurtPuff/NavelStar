@@ -91,7 +91,8 @@ NOTE_FORMAT = "navelstar-backup"
 clock = time.time
 
 # 指纹里不算的表：调试页那几张（备份里本来就清空，`DEBUG_RECORD_TABLES`）、书的身份那一张（发身份不算改了书）。
-_UNHASHED = {COLLAB_FILENAME: frozenset({*DEBUG_RECORD_TABLES, IDENTITY_TABLE})}
+# 用量那一张（`spend_record`，EXPORTUSE）也不算：整理层在后台问模型时记一行，不该因此多备一份。
+_UNHASHED = {COLLAB_FILENAME: frozenset({*DEBUG_RECORD_TABLES, IDENTITY_TABLE, "spend_record"})}
 
 _LOCK = threading.Lock()
 _PENDING: dict[str, threading.Thread] = {}

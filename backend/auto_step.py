@@ -27,7 +27,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from . import auto_retry, auto_stop
+from . import auto_retry, auto_stop, spend
 
 INSTRUCTIONS_PATH = Path(__file__).with_name("auto_step_instructions.md")
 
@@ -470,6 +470,9 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
         raise AutoStepFailed({**failure, "autoRetried": auto_retry.was_retried(error)}) from error
     finally:
         flight.model_call = None
+    # 用量（EXPORTUSE）：模型回来了就记一行（花出去了，停不停、采不采纳都算）。
+    await asyncio.to_thread(spend.record, package, "auto_step", spend.model_name_of(model), result.all_messages(),
+                            profile_id=_profile_of(choice))
     decisions, dropped, next_step = settle(result.output, pending, directions)
     # 模型回来以后、写书之前：作者点了停止（模型那一次取消不了、照样回来了），一条不写。
     if stopped():
@@ -485,6 +488,12 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
     record(decisions, dropped, next_step)
     answered = [{**one, "result": done[one["itemId"]]} if one["itemId"] in done else one for one in decisions]
     return {"runId": run_id, "step": step, "decisions": answered, "dropped": dropped, "next": next_step}
+
+
+def _profile_of(choice: Mapping[str, Any] | None) -> str | None:
+    """`choice["model"]` 是「档案 id:模型名」：取档案 id；没带选择（用设置里那一个）不知道是哪一档，`None`。"""
+    qualified = str((choice or {}).get("model") or "")
+    return qualified.split(":", 1)[0] if ":" in qualified else None
 
 
 PROSE_INCOMPLETE = "prose_incomplete"

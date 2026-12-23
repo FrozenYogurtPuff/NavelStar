@@ -941,6 +941,56 @@ def set_context_window(profile_id: str, model: str, tokens: int | None) -> dict[
     return {"saved": True}
 
 
+# 用量那一页的单价（EXPORTUSE）：按模型名（同用量里那一列，`round_model.model` 那个名字），每百万 token 输入 / 输出 / 缓存读 / 缓存写各多少、什么货币。
+# 全局一份（所有书一个价），跟着这台电脑；作者没填就没有，程序不带任何现成的价格。改了单价只改这里，用量记录一笔不动，金额是页面照新单价现算的。
+USAGE_PRICES_KEY = "usagePrices"
+USAGE_PRICE_FIELDS = ("input", "output", "cacheRead", "cacheWrite")
+_PRICE_LIMIT = 1_000_000.0
+
+
+def _clean_price(value: Any) -> dict[str, Any] | None:
+    """一份单价：四格各是不小于 0 的数或 `None`（缓存那两格可以空着），货币 1–8 个字。输入、输出都没填的不算一份。认不出的格当没填。"""
+    if not isinstance(value, Mapping):
+        return None
+    price: dict[str, Any] = {}
+    for name in USAGE_PRICE_FIELDS:
+        number = value.get(name)
+        price[name] = (float(number) if isinstance(number, (int, float)) and not isinstance(number, bool)
+                       and 0 <= float(number) <= _PRICE_LIMIT else None)
+    currency = value.get("currency")
+    price["currency"] = currency.strip() if isinstance(currency, str) and 0 < len(currency.strip()) <= 8 else ""
+    if price["input"] is None and price["output"] is None:
+        return None
+    return price
+
+
+def usage_prices() -> dict[str, dict[str, Any]]:
+    raw = user_settings().get(USAGE_PRICES_KEY)
+    if not isinstance(raw, Mapping):
+        return {}
+    cleaned = {str(model): _clean_price(price) for model, price in raw.items() if isinstance(model, str) and model}
+    return {model: price for model, price in cleaned.items() if price is not None}
+
+
+@_one_writer_at_a_time
+def set_usage_price(model: str, price: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """填 / 改 / 清掉一个模型的单价（`price=None` 或输入输出都空 = 清掉）。回改完以后的全部单价。"""
+    existing, profiles = _settings_for_write()
+    prices = usage_prices()
+    cleaned = _clean_price(price) if price is not None else None
+    if cleaned is None:
+        prices.pop(model, None)
+    else:
+        prices[model] = cleaned
+    result = _canonical_settings(existing, profiles)
+    if prices:
+        result[USAGE_PRICES_KEY] = prices
+    else:
+        result.pop(USAGE_PRICES_KEY, None)
+    _write(user_settings_path(), result)
+    return prices
+
+
 @_one_writer_at_a_time
 def learn_context_window(profile_id: str, model: str, tokens: int) -> bool:
     """撞过一次「太长」：记下那一次请求有多大，往下调（只记更小的）。没有这一档、`tokens` 不是正数就不记。回有没有写。"""

@@ -588,6 +588,8 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     "set_mcp_confirm_elicit": lambda book: settings.set_mcp_confirm_elicit(True),
     # 页面钥匙（作者 11-26 定「挡」、CONTROL 定存设置文件，`backend/page_key.py`）：第一次要时现生成、存进去。
     "page_key": lambda book: settings.page_key(),
+    # 用量那一页的单价（EXPORTUSE 第 2 节）：按模型名，所有书一份。
+    "set_usage_price": lambda book: settings.set_usage_price("m1", {"input": 3, "output": 15, "currency": "USD"}),
 }
 
 

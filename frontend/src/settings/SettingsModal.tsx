@@ -8,6 +8,7 @@ import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import { AboutPanel } from "./AboutPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ShortcutsPanel } from "./ShortcutsPanel";
+import { UsagePanel } from "./UsagePanel";
 import { ModelPanel } from "./ModelPanel";
 import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
@@ -190,6 +191,7 @@ export function SettingsModal({ initialCategory = "model", landOnBackupRoot = fa
             {active === "developer" && <DeveloperPanel />}
             {/* 「关于」（EXP-BATCH46 第 2 条）：版本号 + 这一版的更新说明，书架上的设置框里也有。 */}
             {active === "about" && <AboutPanel />}
+            {active === "usage" && <UsagePanel />}
             {active === "appearance" && <AppearancePanel />}
             {active === "typography" && <TypographySettingsPanel />}
           </div>

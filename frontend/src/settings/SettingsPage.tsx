@@ -10,6 +10,7 @@ import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import { AboutPanel } from "./AboutPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ShortcutsPanel } from "./ShortcutsPanel";
+import { UsagePanel } from "./UsagePanel";
 import { ModelPanel } from "./ModelPanel";
 import {
   categoriesFor,
@@ -47,6 +48,8 @@ const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
   skills: "pen",
   persona: "thought",
   works: "folder",
+  // 「用量」（EXPORTUSE 第 2 节）：同图标栏那颗图表（`ui.tsx` 的 `railChart`）。
+  usage: "railChart",
   // 「快捷键」（FINDWRITE 第 6 节）：已有的 `plan`（⌘ 那个字形，不新画）。
   shortcuts: "plan",
   // 「开发者」：同图标栏「调试」那一颗（单子 order-debug-mode 第 1 节）。
@@ -237,6 +240,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             {activeCategory.id === "rules" && <WritingRulesPanel />}
             {activeCategory.id === "skills" && <SkillsPanel />}
             {activeCategory.id === "persona" && <PersonaPanel />}
+            {activeCategory.id === "usage" && <UsagePanel />}
             {activeCategory.id === "shortcuts" && <ShortcutsPanel />}
             {activeCategory.id === "developer" && <DeveloperPanel />}
             {activeCategory.id === "about" && <AboutPanel />}

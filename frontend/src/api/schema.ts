@@ -850,6 +850,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Usage Books */
+        get: operations["usage_books_usage_books_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/book": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Usage Book */
+        get: operations["usage_book_usage_book_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Usage Prices */
+        get: operations["get_usage_prices_usage_prices_get"];
+        /** Put Usage Price */
+        put: operations["put_usage_price_usage_prices_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizer/status": {
         parameters: {
             query?: never;
@@ -9800,6 +9852,136 @@ export interface components {
         UpdateStatus: {
             result: components["schemas"]["UpdateResult"] | null;
         };
+        /** UsageBook */
+        UsageBook: {
+            /** Name */
+            name: string;
+            /** Title */
+            title: string;
+            /** Month */
+            month: string;
+            /**
+             * Unreadable
+             * @description 这一本的协作库读不出来：`rows` 是空的，那一行说读不出来。
+             */
+            unreadable: boolean;
+            /** Rows */
+            rows: components["schemas"]["UsageModelRow"][];
+        };
+        /** UsageBookName */
+        UsageBookName: {
+            /**
+             * Name
+             * @description 作品文件夹里的名字（带 .navelstar），同 `GET /packages`。
+             */
+            name: string;
+            /**
+             * Title
+             * @description 先给文件夹名去掉后缀；真书名在 `GET /usage/book` 回来时换上。
+             */
+            title: string;
+        };
+        /** UsageBooks */
+        UsageBooks: {
+            /**
+             * Month
+             * @description 这台机器本地日历上的这个月（YYYY-MM），页面缺省选它。
+             */
+            month: string;
+            /** Books */
+            books: components["schemas"]["UsageBookName"][];
+        };
+        /** UsageCell */
+        UsageCell: {
+            /**
+             * Total
+             * @description 服务商回了的那几轮加起来。
+             */
+            total: number;
+            /**
+             * Unknownrounds
+             * @description 几轮服务商没回这一格（不知道，没当 0 加）。
+             */
+            unknownRounds: number;
+        };
+        /** UsageModelRow */
+        UsageModelRow: {
+            /**
+             * Model
+             * @description 模型名（同气泡底下那个）；空串是不知道用的哪个模型（很早的旧轮次）。
+             */
+            model: string;
+            /**
+             * Rounds
+             * @description 几轮：一轮对话、一次写正文 / 改写 / 起标题 / 压缩 / 替身 / 整理各算一轮。
+             */
+            rounds: number;
+            /**
+             * Unrecordedrounds
+             * @description 其中几轮四样 token 服务商一样都没回（没有记录）。
+             */
+            unrecordedRounds: number;
+            /** @description 输入（服务商报的总数，含缓存读、缓存写的那部分）。 */
+            inputTokens: components["schemas"]["UsageCell"];
+            outputTokens: components["schemas"]["UsageCell"];
+            cacheReadTokens: components["schemas"]["UsageCell"];
+            cacheWriteTokens: components["schemas"]["UsageCell"];
+            /**
+             * Kinds
+             * @description 几轮各是哪一步：chat / writer / persona / title / compaction / auto_step / organizer。
+             */
+            kinds: {
+                [key: string]: number;
+            };
+        };
+        /** UsagePriceBody */
+        UsagePriceBody: {
+            /** Model */
+            model: string;
+            price?: components["schemas"]["UsagePriceInput"] | null;
+        };
+        /** UsagePriceEntry */
+        UsagePriceEntry: {
+            /**
+             * Input
+             * @description 每百万 token 的单价；空着是没填。
+             */
+            input: number | null;
+            /** Output */
+            output: number | null;
+            /** Cacheread */
+            cacheRead: number | null;
+            /** Cachewrite */
+            cacheWrite: number | null;
+            /**
+             * Currency
+             * @description 货币，作者自己写的（USD、CNY、¥……），空串是没写。
+             */
+            currency: string;
+            /** Model */
+            model: string;
+        };
+        /** UsagePriceInput */
+        UsagePriceInput: {
+            /** Input */
+            input?: number | null;
+            /** Output */
+            output?: number | null;
+            /** Cacheread */
+            cacheRead?: number | null;
+            /** Cachewrite */
+            cacheWrite?: number | null;
+            /**
+             * Currency
+             * @default
+             */
+            currency: string;
+        };
+        /** UsagePrices */
+        UsagePrices: {
+            /** Prices */
+            prices: components["schemas"]["UsagePriceEntry"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -11681,6 +11863,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkillSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_books_usage_books_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageBooks"];
+                };
+            };
+        };
+    };
+    usage_book_usage_book_get: {
+        parameters: {
+            query: {
+                name: string;
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageBook"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_usage_prices_usage_prices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsagePrices"];
+                };
+            };
+        };
+    };
+    put_usage_price_usage_prices_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsagePriceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsagePrices"];
                 };
             };
             /** @description Validation Error */
