@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
@@ -78,9 +78,11 @@ def _open_readonly(path: Path) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(uri, uri=True, timeout=2.0)
     except sqlite3.Error as error:
         raise UsageUnreadable(str(error)) from error
-    conn.row_factory = sqlite3.Row
-    with closing(conn):
+    try:
+        conn.row_factory = sqlite3.Row
         yield conn
+    finally:
+        conn.close()
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
