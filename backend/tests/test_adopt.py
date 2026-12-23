@@ -572,8 +572,8 @@ def test_ai_and_the_button_adopting_the_same_item_at_once_adopt_it_once(seeded: 
     assert entered.wait(5)
     button = threading.Thread(target=run, args=("author",))
     button.start()
-    ai.join(10)
-    button.join(10)
+    ai.join(60)
+    button.join(60)
     assert outcomes["ai"].results[0].outcome == "adopted"
     late = outcomes["author"].results[0]
     assert (late.outcome, late.code, late.why) == ("refused", "not_pending", "已经有结论了（已采纳）")
@@ -642,7 +642,8 @@ def _while_adopting(seeded: Path, monkeypatch: pytest.MonkeyPatch, act: Callable
 
     monkeypatch.setitem(adopt.ADOPT_KINDS, "chapter.remove", adopt.AdoptKind(write, real.impact))
     outcome = adopt.adopt_items(seeded, None, [item_id], by="author")
-    box["worker"].join(10)
+    # 只防挂死，不是量快慢：机器忙时（整套 pytest 比平时慢五倍，12-23）~~10 秒~~ 等不到那一笔走完。
+    box["worker"].join(60)
     assert not box["worker"].is_alive()
     return item_id, outcome, box
 
