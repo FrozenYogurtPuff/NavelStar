@@ -20,6 +20,8 @@ export const WRAP_UP_SKILL_ID = "本章收尾";
 export const WRAP_UP_MENU_LABEL = "让 AI 收尾这一章";
 /** 正文是空的章，那一项灰着时悬停的那一句。 */
 export const WRAP_UP_EMPTY = "这一章还没有正文";
+/** 多选着几章右键，那一项灰着时悬停的那一句（收尾只对一章）。 */
+export const WRAP_UP_ONE_CHAPTER = "一次只能收尾一章";
 
 /** 备好的那一句：「@第3章 青绫纸 写完了，帮我收尾这一章。」链接在开头（`wrapUpAsk` 算下标）。 */
 export function wrapUpSentence(label: string): string {

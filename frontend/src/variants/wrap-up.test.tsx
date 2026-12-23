@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillSummary } from "../api/skills";
 import { useWrapUpChapter } from "../agent/useWrapUpChapter";
-import { requestWrapUp, WRAP_UP_EMPTY, WRAP_UP_SKILL_ID, wrapUpAsk, wrapUpBlocked, wrapUpSentence, type WrapUpLink } from "../agent/wrapUp";
+import { requestWrapUp, WRAP_UP_EMPTY, WRAP_UP_MENU_LABEL, WRAP_UP_ONE_CHAPTER, WRAP_UP_SKILL_ID, wrapUpAsk, wrapUpBlocked, wrapUpSentence, type WrapUpLink } from "../agent/wrapUp";
 import { cardContext } from "../cardTemplates";
 import { work } from "../fixture";
 import type { ChatDraft } from "../agent/chatDrafts";
@@ -11,6 +11,7 @@ import type { DraftMention } from "../mentionLinks";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { VariantA } from "./VariantA";
+import { resetSharedSelections } from "./listSelection";
 
 /**
  * 「让 AI 收尾这一章」那只手（单子 WRAPUP，`agent/wrapUp.ts`）：点了以后协作栏输入框里备好——选中技能「本章收尾」、@ 指明哪一章、一句现成的话——停在那里
@@ -19,6 +20,8 @@ import { VariantA } from "./VariantA";
 
 afterEach(() => {
   cleanup();
+  // 章树的勾选按页共用一份（`listSelection.tsx`）：上一条开着的「多选」不带到下一条。
+  resetSharedSelections();
   vi.unstubAllGlobals();
 });
 
@@ -190,5 +193,47 @@ describe("菜单那一项用的那只手", () => {
     const { result } = renderHook(() => useWrapUpChapter(), { wrapper });
     expect(result.current.blocked("c4")).toBe(WRAP_UP_EMPTY);
     expect(result.current.blocked("c2")).toBeNull();
+  });
+});
+
+describe("章树右键那一项（CHAPTERSTATE 的章菜单，`chapterMenu.ts`）", () => {
+  const structure = () => screen.getAllByRole("complementary")[0];
+  const chapterRow = (id: string) => {
+    const row = structure().querySelector<HTMLElement>(`[data-tree-row="${id}"] [data-chapter-row]`);
+    if (row === null) throw new Error(`章 ${id} 那一行不在树上`);
+    return row;
+  };
+  const wrapItem = () => within(screen.getByRole("menu")).getByRole("menuitem", { name: WRAP_UP_MENU_LABEL });
+
+  it("右键有正文的一章：那一项能点，点了菜单收起、输入框备好", async () => {
+    stubBackend();
+    open();
+    fireEvent.contextMenu(chapterRow("c2"));
+    expect(wrapItem()).toBeEnabled();
+    fireEvent.click(wrapItem());
+    expect(screen.queryByRole("menu")).toBeNull();
+    await waitFor(() => expect(box().value).toBe(SENTENCE));
+  });
+
+  it("正文是空的章：灰着，悬停「这一章还没有正文」", () => {
+    stubBackend();
+    open();
+    fireEvent.contextMenu(chapterRow("c4"));
+    expect(wrapItem()).toBeDisabled();
+    expect(wrapItem()).toHaveAttribute("title", WRAP_UP_EMPTY);
+  });
+
+  it("多选着几章、右键勾着的那一章：灰着，悬停「一次只能收尾一章」", () => {
+    stubBackend();
+    open();
+    fireEvent.click(within(structure()).getByRole("button", { name: "多选" }));
+    for (const label of ["第2章 名册", "第3章 青绫纸"]) {
+      fireEvent.click(within(structure()).getByRole("checkbox", { name: `选中「${label}」` }));
+    }
+    fireEvent.contextMenu(chapterRow("c3"));
+    expect(screen.getByRole("menu", { name: "已选 2 章的菜单" })).toBeInTheDocument();
+    expect(wrapItem()).toBeDisabled();
+    expect(wrapItem()).toHaveAttribute("title", WRAP_UP_ONE_CHAPTER);
+    expect(WRAP_UP_ONE_CHAPTER).toBe("一次只能收尾一章");
   });
 });

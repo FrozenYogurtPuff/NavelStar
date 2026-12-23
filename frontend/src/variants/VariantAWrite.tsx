@@ -215,6 +215,7 @@ import { ChapterNameField } from "./NameField";
 import { RowMenu, useRowMenu } from "./RowMenu";
 import { ChapterStatusMark, ChapterStatusPicker } from "./ChapterStatusMark";
 import { chapterMenuItems } from "./chapterMenu";
+import { useWrapUpChapter } from "../agent/useWrapUpChapter";
 import { useStructureEdits, volumeMenuItems } from "./structureEdits";
 import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
@@ -1136,6 +1137,8 @@ function StructureTree({
     同章那一行（`ChapterNameField`）。拦、写、撤销都在 `useStructureEdits`（大纲页卷头同一份）。
   */
   const edits = useStructureEdits();
+  /** 章那一行右键「让 AI 收尾这一章」（单子 WRAPUP，`agent/useWrapUpChapter.ts`）。 */
+  const wrapUp = useWrapUpChapter();
   const volumeMenu = useRowMenu();
   const [volumeMenuId, setVolumeMenuId] = useState<string | null>(null);
   // 章那一行右键（CHAPTERSTATE）：改状态那张菜单，`chapterMenuIds` 是这一次要改的那几章（多选着、右键的那一章勾着时是勾着的全部）。
@@ -1575,7 +1578,7 @@ function StructureTree({
         label={menuChapters.length === 1 ? `「${modelChapterLabel(session.planWork, menuChapters[0].id)}」的菜单` : `已选 ${menuChapters.length} 章的菜单`}
         at={chapterMenu.menu}
         onClose={chapterMenu.close}
-        items={chapterMenuItems(edits, menuChapters)}
+        items={chapterMenuItems(edits, menuChapters, wrapUp)}
       />
     )}
     {volumeMenu.menu !== null && menuVolume !== undefined && (
