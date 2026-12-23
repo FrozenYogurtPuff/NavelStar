@@ -19,7 +19,7 @@ EXTRA_OVER_TYPES_TS = {"revision"}
 
 CHAPTER_FIELDS = {
     "id", "volumeId", "position", "title", "wordCount", "version",
-    "timePointId", "beats", "text", "outline",
+    "timePointId", "beats", "text", "outline", "status",
 }
 BEAT_FIELDS = {"id", "position", "title", "range", "color", "tailFollowing"}
 TIME_NODE_FIELDS = {"id", "parentId", "position", "kind", "title", "description"}
@@ -353,6 +353,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/beats/merge"): ("BeatStructureChange", {"revision", "before", "after"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/location"): ("RevisionResponse", {"revision"}),
+        # 章节状态（CHAPTERSTATE）：几章一起改是一笔。
+        ("put", "/chapters/status"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (
             "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
         ),

@@ -31,8 +31,8 @@ type SeedBeat = { id: string; title: string; start: number; end: number };
 /** `outline` 省略即空串——「还没写」，多数章确实还没写，不必逐条写一行 `outline: ""`。 */
 type SeedChapter = Omit<
   Chapter,
-  "position" | "version" | "wordCount" | "beats" | "outline"
-> & { beats: SeedBeat[]; outline?: string };
+  "position" | "version" | "wordCount" | "beats" | "outline" | "status"
+> & { beats: SeedBeat[]; outline?: string; status?: Chapter["status"] };
 
 type SeedWork = Omit<
   Work,
@@ -578,6 +578,7 @@ function normalize(source: SeedWork): Work {
       position: chapterPosition.get(chapter.id) ?? 0,
       version: 0,
       outline: chapter.outline ?? "",
+      status: chapter.status ?? "draft",
       // Derived, exactly as the server derives it —— 就是「exactly」这个词今天才真的
       // 成立：服务端的 `manuscript_character_count`（`backend/text_metrics.py`）不算
       // 空白，而这里原来写的是 `chapter.text.length`，把换行和空格也数进去了。那把尺

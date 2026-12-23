@@ -3150,7 +3150,7 @@ const looseChapter = (id: string, position: number, title: string): Chapter => (
   title,
   wordCount: 0,
   version: 0,
-  timePointId: null,
+  timePointId: null, status: "draft",
   outline: "",
   beats: [],
   text: "",

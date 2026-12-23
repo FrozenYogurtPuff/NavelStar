@@ -21,11 +21,13 @@ from .plan import (
     place_after,
 )
 from .storage import (
+    CHAPTER_STATUSES,
     NotFoundError,
     PackageError,
     closed_after,
     normalize_chapter_title,
     open_package,
+    write_chapter_status,
 )
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
@@ -618,6 +620,34 @@ def update_chapter(
                 base_check.verify(base, {"title": title}, {"title": str(stored[0])}, {"title": normalize_chapter_title})
                 conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, chapter_id))
                 revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {"revision": revision}
+
+
+def set_chapter_statuses(package_path: str, statuses: list[Mapping[str, str]]) -> dict[str, Any]:
+    """改几章的状态（CHAPTERSTATE 第 1 节：草稿 / 定稿 / 已发布）：一次一组，每一章各给一档——章树多选着几章一起改、撤销时各回各的。
+
+    一个事务：有一章不在就 404、一章都不写；同一章出现两次、档不认识、一章都没给是 422。只是一个标记：不看锁、不动正文、不推 `chapter.version`
+    （那是正文的版本号），只推包一级的 `revision`。~~顺手挡「已发布的章不许改正文」~~：作者 12-22 的单子说「不锁正文、不拦任何修改」。
+    """
+    if not statuses:
+        raise PackageError("no chapters to update")
+    ids = [str(item["chapterId"]) for item in statuses]
+    if len(set(ids)) != len(ids):
+        raise PackageError("a chapter appears twice")
+    if any(item["status"] not in CHAPTER_STATUSES for item in statuses):
+        raise PackageError("unknown chapter status")
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for chapter_id in ids:
+                _chapter(conn, chapter_id)
+            for item in statuses:
+                write_chapter_status(conn, str(item["chapterId"]), str(item["status"]))
+            revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()

@@ -55,7 +55,7 @@ function beat(id: string, position: number, title: string, start: number | null,
 function chapter(
   id: string, position: number, title: string, text: string, timePointId: string | null, beats: Beat[], volumeId = "v1",
 ): Chapter {
-  return { id, volumeId, position, title, wordCount: text.length, version: 1, timePointId, outline: "", beats, text };
+  return { id, volumeId, position, title, wordCount: text.length, version: 1, timePointId, status: "draft", outline: "", beats, text };
 }
 
 type End = [chapterId: string, beatId: string | null];

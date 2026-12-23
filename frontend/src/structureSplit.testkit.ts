@@ -52,7 +52,7 @@ export function splitBook(): Work {
         volumeId: "vs",
         position: 0,
         title: "雨夜",
-        timePointId: "t3",
+        timePointId: "t3", status: "draft",
         text: SA_TEXT,
         beats: [
           { id: "bA1", position: 0, title: "雨", range: { start: 0, end: 3 }, color: "#64748b", tailFollowing: false },
@@ -65,13 +65,13 @@ export function splitBook(): Work {
         volumeId: "vs",
         position: 1,
         title: "两段",
-        timePointId: null,
+        timePointId: null, status: "draft",
         text: SB_TEXT,
         beats: [
           { id: "bB1", position: 0, title: "两段一起", range: { start: 0, end: 8 }, color: "#0f766e", tailFollowing: true },
         ],
       }),
-      chapter({ id: "sC", volumeId: "vs", position: 2, title: "空章", timePointId: null, text: "", beats: [] }),
+      chapter({ id: "sC", volumeId: "vs", position: 2, title: "空章", timePointId: null, status: "draft", text: "", beats: [] }),
     ],
     nodes: work.nodes.map((node) =>
       node.id !== "n1"

@@ -1,5 +1,8 @@
+import { CHAPTER_STATUSES, CHAPTER_STATUS_LABEL, commonStatus, statusOf } from "../chapterStatus";
 import { recordChangeUndo } from "../history/deleteUndo";
+import { chapterLabel } from "../model";
 import { useLiveLock, useSession } from "../session";
+import type { ChapterStatus } from "../types";
 import { shiftedOrder, type RowMenuItem } from "./RowMenu";
 
 /**
@@ -77,7 +80,52 @@ export function useStructureEdits() {
     return null;
   };
 
-  return { blocked, renameVolume, moveVolume, canMoveVolume, renameLine };
+  /**
+   * 章节状态（CHAPTERSTATE）：这几章都改成 `status`（章树多选着几章时一次改几章，一笔写）。已经是这一档的那几章不发；一章都不用改就什么都不做。
+   * 做完记一笔能撤销的（`recordChangeUndo`）：撤销时各回各原来那一档（同一笔反着写回去），同卷改名那一叠、⌘Z 一次只撤最近一步。
+   */
+  const setChapterStatus = (ids: readonly string[], status: ChapterStatus): void => {
+    if (blocked("改状态") !== null) return;
+    const chapters = ids.flatMap((id) => session.planWork.chapters.filter((chapter) => chapter.id === id));
+    const before = new Map(chapters.filter((chapter) => statusOf(chapter) !== status).map((chapter) => [chapter.id, statusOf(chapter)] as const));
+    if (before.size === 0) return;
+    const next = new Map([...before.keys()].map((id) => [id, status] as const));
+    const refused = session.setChapterStatuses(next);
+    if (refused !== undefined) {
+      session.reportRefusal(`状态没有改：${refused.why}`);
+      return;
+    }
+    const one = before.size === 1 ? chapterLabel(session.planWork, [...before.keys()][0]) : null;
+    const word = CHAPTER_STATUS_LABEL[status];
+    const back = commonStatus([...before.values()].map((value) => ({ status: value })));
+    recordChangeUndo(one ?? `${before.size} 章`, {
+      done: one !== null ? `已将「${one}」标为${word}` : `已将 ${before.size} 章标为${word}`,
+      undoLabel: "撤销",
+      undone:
+        one !== null
+          ? `已撤销，「${one}」回到${CHAPTER_STATUS_LABEL[back ?? "draft"]}。`
+          : back !== null
+            ? `已撤销，${before.size} 章回到${CHAPTER_STATUS_LABEL[back]}。`
+            : `已撤销，${before.size} 章回到原来的状态。`,
+      revert: () => session.setChapterStatuses(before)?.why ?? true,
+    });
+  };
+
+  return { blocked, renameVolume, moveVolume, canMoveVolume, renameLine, setChapterStatus };
+}
+
+/**
+ * 章那一行右键菜单（CHAPTERSTATE）：「标为草稿」「标为定稿」「标为已发布」三项，这几章现在都是的那一档打勾、灰着（「已经是定稿」）。
+ * `ids` 是要改的那几章：右键的那一章在勾着的几章里就是勾着的全部，不在就只是它自己（同访达）。
+ */
+export function chapterStatusMenuItems(edits: ReturnType<typeof useStructureEdits>, chapters: readonly { id: string; status?: ChapterStatus }[]): RowMenuItem[] {
+  const now = commonStatus(chapters.map((chapter) => ({ status: statusOf(chapter) })));
+  return CHAPTER_STATUSES.map((status) => ({
+    label: `标为${CHAPTER_STATUS_LABEL[status]}`,
+    checked: now === status,
+    blocked: edits.blocked("改状态") ?? (now === status ? (chapters.length === 1 ? `已经是${CHAPTER_STATUS_LABEL[status]}` : `这几章都已经是${CHAPTER_STATUS_LABEL[status]}`) : null),
+    act: () => edits.setChapterStatus(chapters.map((chapter) => chapter.id), status),
+  }));
 }
 
 /** 卷头右键菜单那三项（章树、大纲页卷头同一份）：「重命名」「上移」「下移」。已经在头 / 尾的那一项灰着。 */

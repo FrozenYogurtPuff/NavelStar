@@ -152,6 +152,8 @@ class Chapter(ResponseModel):
     word_count: int
     version: int
     time_point_id: str | None
+    # 章节状态（CHAPTERSTATE）：草稿 / 定稿 / 已发布，缺省草稿（`storage._migration_15`）。
+    status: Literal["draft", "final", "published"]
     beats: list[Beat]
     text: str
 

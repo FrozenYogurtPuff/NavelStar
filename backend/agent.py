@@ -205,7 +205,7 @@ from .settings import (
 )
 from .settings import configured_model as _configured_model
 from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
-from .storage import load_work
+from .storage import CHAPTER_STATUS_LABEL, load_work
 from .story_position import StoryClock, focus_chapter
 from .style_examples import KINDS as STYLE_KINDS
 from .style_examples import find_style_examples
@@ -2234,7 +2234,7 @@ def list_chapters_tool(
     offset: Annotated[int, Field(description="从第几章列起，0 起；翻页照回包的 next_offset 填。")] = 0,
     limit: Annotated[int, Field(description="这一页最多列几章，1 到 100，默认 50。")] = CHAPTER_CATALOG_DEFAULT_LIMIT,
 ) -> dict[str, Any]:
-    """按卷序和章序分页列出章节目录：每章的 id、所在卷、字数、有没有章纲。回包的 volumes 是全书每一卷（空卷也在）：id、卷名、几章、卷纲。回包 truncated 为真时照 pagination_note 翻页。"""
+    """按卷序和章序分页列出章节目录：每章的 id、所在卷、字数、状态（草稿 / 定稿 / 已发布，作者标的）、有没有章纲。回包的 volumes 是全书每一卷（空卷也在）：id、卷名、几章、卷纲。回包 truncated 为真时照 pagination_note 翻页。"""
     args = {"volume_id": volume_id, "offset": offset, "limit": limit}
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         result: dict[str, Any] = {"error": "invalid_target", "message": "章节目录 offset 必须是非负整数"}
@@ -2293,6 +2293,8 @@ def list_chapters_tool(
                 "volume_title": str(volume.get("title", "")) if volume is not None else None,
                 "position": chapter.get("position"),
                 "word_count": chapter.get("wordCount"),
+                # 章节状态（CHAPTERSTATE）：作者标的那一档，给的是屏幕上那个字。只读：没有哪个工具改它，也没有这一类提议。
+                "status": CHAPTER_STATUS_LABEL.get(str(chapter.get("status", "draft")), CHAPTER_STATUS_LABEL["draft"]),
                 "has_outline": bool(str(chapter.get("outline", "")).strip()),
                 **locks.mark("chapter", chapter.get("id")),
             })

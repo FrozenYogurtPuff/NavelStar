@@ -2977,7 +2977,7 @@ describe("撤回 · 合并章 / 合并节拍（照后端 restore_chapter_merge /
       ...chapterMerged,
       chapters: [
         ...chapterMerged.chapters,
-        { id: "sB", volumeId: null, position: 99, title: "又一个两段", text: "", outline: "", timePointId: null, wordCount: 0, version: 0, beats: [] },
+        { id: "sB", volumeId: null, position: 99, title: "又一个两段", text: "", outline: "", timePointId: null, status: "draft", wordCount: 0, version: 0, beats: [] },
       ],
     };
     // 第一道一个字不差：只有第二道拦得住它。
