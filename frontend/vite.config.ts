@@ -100,8 +100,15 @@ export default defineConfig({
      * 不再被误判成红。余量是量出来的，不是拍的——把 testing-library 的默认异步
      * 等待压到 150ms 时红 80 条、压到 300ms 时红 37 条、默认 1000ms 全绿（数字与
      * 名单见这一笔的提交说明）。
+     *
+     * **总时限 60 秒**（SWITCHPOINT，CONTROL 12-23；~~30 秒~~）：一条测试里常有连着好几次等待，每一次的上限是
+     * `test-setup.ts` 的 `asyncUtilTimeout`（15 秒）。整段都慢的时候，每一次都只慢一点、加起来就过了 30 秒：
+     * 12-23 那一轮 `VariantAWrite.test.tsx`「使用新版重做」撞了 30 秒——单独拖慢约 20 倍 6/6 过，整段都拖着的三次
+     * 24 / 32 / 44 秒，话每次恰好发一次（不是等不到，是总数超了；原始记录 `worker-out/control/redo-timeout/`）。
+     * 60 秒是四次 15 秒的等待：连着四次每次都等满，先报的是最后那一次等待自己那一句（`Unable to find …`），
+     * 不会被总时限的「Test timed out」盖掉、看不出卡在哪一句。`hookTimeout` 不跟着动（`beforeEach` 里没有连着的长等待）。
      */
-    testTimeout: 30000,
+    testTimeout: 60000,
     hookTimeout: 30000,
   },
 });
