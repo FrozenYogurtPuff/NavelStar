@@ -132,15 +132,17 @@ test("说过几轮、往上翻过再回车：新那一轮还没一屏高停在�
   await expect(answering(page)).toBeVisible();
   const landed = await measure(page);
 
-  // 回答接着长（再长 300px 以上）：scrollTop 不再变，卡顶还在那儿（~~跟着往下滚~~）。
+  // 回答接着长（再长 300px 以上）：卡顶还在那儿（~~跟着往下滚~~）。
+  // 量卡顶离可视区顶多远，~~量 `scrollTop` 变没变~~：上面几轮抬头的「刚刚」过一会儿变成「1 分钟前」，第 1 轮那一行在窄栏里放不下、折成两行
+  // （16 → 34px），浏览器的滚动锚定跟着把 `scrollTop` 补 18，屏幕上一个像素没动（CONTROL 12-23，SWITCHPOINT 那一轮门槛跑得慢才撞上：`Received: 18`）。
   await expect.poll(async () => (await measure(page)).height, { timeout: 20_000 }).toBeGreaterThan(landed.height + 300);
   const later = await measure(page);
-  expect(Math.abs(later.top - landed.top)).toBeLessThanOrEqual(1);
   expect(Math.abs(later.offset - 10)).toBeLessThanOrEqual(2);
   expect(later.gap).toBeGreaterThan(300);
 
   // 说完：还停在那儿。
   await expect(answering(page)).toHaveCount(0, { timeout: 60_000 });
   const done = await measure(page);
-  expect(Math.abs(done.top - landed.top)).toBeLessThanOrEqual(1);
+  expect(Math.abs(done.offset - 10)).toBeLessThanOrEqual(2);
+  expect(done.gap).toBeGreaterThan(300);
 });
