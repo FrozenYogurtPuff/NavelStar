@@ -277,3 +277,15 @@ def test_prices_are_whatever_the_author_typed_and_nothing_else(shelf: dict[str, 
         # 改单价不碰用量记录。
         a = client.get("/usage/book", params={"name": "甲.navelstar", "month": "2026-12"}).json()
         assert a["rows"] == A_DECEMBER
+
+
+def test_recording_a_spend_does_not_count_as_a_change_for_the_backup(shelf: dict[str, Path]) -> None:
+    """整理层在后台问模型时记一行用量（`spend_record`）：自动备份的指纹不算这一张，不因此多备一份。变异点：指纹照算这一张。"""
+    from pydantic_ai.messages import ModelMessagesTypeAdapter as adapter
+
+    from backend import auto_backup, spend
+
+    before = auto_backup.fingerprint(shelf["b"])
+    spend.record(shelf["b"], "organizer_digest", "m-alpha", adapter.validate_json(_legacy_messages("m-alpha", 5, 1)))
+    assert usage_summary.book_usage(shelf["b"], usage_summary.this_month())[0]["kinds"]["organizer"] == 1
+    assert auto_backup.fingerprint(shelf["b"]) == before
