@@ -2299,7 +2299,7 @@ def test_list_chapters_registered_entry_runs_catalog_behavior() -> None:
 
     assert result["items"] == [{
         "id": "c1", "title": "第一章", "volume_id": "v1", "volume_title": "第一卷",
-        "position": 0, "word_count": 12, "has_outline": True,
+        "position": 0, "word_count": 12, "status": "草稿", "has_outline": True,
     }]
     assert deps.tool_calls[-1]["name"] == "list_chapters"
 
@@ -2353,7 +2353,7 @@ def test_list_chapters_paginates_sixty_chapters_in_narrative_order() -> None:
     assert after_last["remaining"] == 0 and after_last["next_offset"] is None
     assert first["items"][0] == {
         "id": "c00", "title": "第 1 章", "volume_id": "v1", "volume_title": "第一卷",
-        "position": 0, "word_count": 1000, "has_outline": True,
+        "position": 0, "word_count": 1000, "status": "草稿", "has_outline": True,
     }
     assert middle["items"][5]["id"] == "c30"
     assert middle["items"][5]["volume_title"] == "第二卷"

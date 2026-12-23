@@ -553,7 +553,8 @@ class Smoke:
 
         - ``GET /api/app/changelog`` 回的就是版本文件夹里那份 ``CHANGELOG.md``（出包时签名之前放进去的；测试包没给就没有，回空串）、版本号同
           ``versions/current``；
-        - ``POST /api/packages/sample`` 在 data 里造得出《巡夜录》（种子 ``app/backend/seed/sample_work.json`` 跟着进了包），再点一次回同一本、不另造。
+        - ``POST /api/packages/sample`` 在 data 里造得出《巡夜录》（种子 ``app/backend/seed/sample_book.json`` 跟着进了包，CHAPTERSTATE 第 3 节起
+          连那一条现成的协作对话一起：书里有 ``collab.sqlite3``），再点一次回同一本、不另造。
 
         放在「单实例」之后、「停」之前：它不选书，「存模型配置」那一步核的上一次打开的书不受影响。"""
         notes_path = self.version_dir / "CHANGELOG.md"
@@ -569,6 +570,7 @@ class Smoke:
         check(status == 200 and json.loads(body) == {"name": sample, "created": True},
               f"打开示例书回 {status}：{body.decode('utf-8', errors='replace')[:300]}")
         check((self.data / sample / "work.sqlite3").is_file(), f"打开示例书以后 data/{sample} 里没有 work.sqlite3")
+        check((self.data / sample / "collab.sqlite3").is_file(), f"打开示例书以后 data/{sample} 里没有 collab.sqlite3（那一条现成的协作对话）")
         status, _, body = http("POST", self.url + "api/packages/sample")
         check(status == 200 and json.loads(body) == {"name": sample, "created": False},
               f"再点一次打开示例书回 {status}：{body.decode('utf-8', errors='replace')[:300]}")

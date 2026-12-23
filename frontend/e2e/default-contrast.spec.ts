@@ -48,6 +48,12 @@ test("默认主题：九页 + 设置每一类 + 书架，字和记号对背后�
   await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "default");
+  // 「今日 +N」（CHAPTERSTATE 第 2 节）今天没动过这本书不画：先写几个字让它露出来，再量这一页（CONTROL 12-23：没动过的书量不到它）。
+  const editor = page.getByRole("textbox", { name: "章节正文" });
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("夜深。");
+  await expect(page.locator("[data-today-words]")).toBeVisible({ timeout: 15_000 });
 
   const seen: Seen = { svg: 0 };
   const failures: Failure[] = [...(await failuresOn(page, "正文", { seen }))];

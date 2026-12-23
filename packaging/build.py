@@ -704,6 +704,8 @@ def check_zip(
             f"{version_root}/app/backend/updater.py", f"{version_root}/{target.python_exe}",
             # 书架上「打开示例书」造书用的种子（EXP-BATCH46 第 2 条，``storage.SEED_PATH``）：不在，那颗按钮在包里一点就 500。
             f"{version_root}/app/backend/seed/sample_work.json",
+            # 书架上「打开示例书」CHAPTERSTATE 第 3 节起改用这一份（``sample_book.SAMPLE_BOOK_PATH``，书和那一条现成的协作对话）；命令行 ``--sample`` 照旧用上面那一份。
+            f"{version_root}/app/backend/seed/sample_book.json",
             f"{version_root}/{manifests.MANIFEST_NAME}", f"{version_root}/{manifests.SIGNATURE_NAME}",
             f"{version_root}/{manifests.KEYS_NAME}",
         ):

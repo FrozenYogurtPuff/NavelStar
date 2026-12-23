@@ -1435,6 +1435,8 @@ export type Session = {
    * 各给各的一档（撤销时各回各的）。只是一个标记：不碰正文、不推 `version`。有一章不在了就一笔不发、说那一句。
    */
   setChapterStatuses: (statuses: ReadonlyMap<string, ChapterStatus>) => WriteRefusal | undefined;
+  /** 这一页从磁盘整本读回来过几次（`reloadWork` 成功一次加一）：今天写了多少字那一格（`todayWords.ts`）照它重新问后端的起点。 */
+  bookEpoch: number;
   /**
    * 挪一章（采纳 / 撤回「挪章」提议）：落进 `volumeId` 那一组，那一组的完整新顺序是
    * `orderedSiblingIds`（含它自己），原样走 `PUT /chapters/{id}/location`。顺序由调用方从
@@ -10118,6 +10120,7 @@ function SessionState({
    * 失败壳的重试**：它把整棵树卸掉重挂，所以不需要谁去清已确认值。它留着，因为
    * 那时候会话还不存在，而这里的还原发生在会话正开着的时候。
    */
+  const [bookEpoch, setBookEpoch] = useState(0);
   const reloadWork = async (): Promise<boolean> => {
     // 这本书是哪一档一起读（同载入那一处）：换了一整本，档也是那一本的。
     const [result, nextAiMode] = await Promise.all([fetchWork(), fetchAiMode()]);
@@ -10135,6 +10138,8 @@ function SessionState({
     // 让剩下这两个变成空矩形。
     const next = { ...withMockedPanels(result.work), cardCategories: result.work.cardCategories };
     setWorkState(next);
+    // 换了一整本（还原、拿回、全书替换……）：今天写了多少字的起点后端可能挪过，重新问一次（`todayWords.ts`）。
+    setBookEpoch((held) => held + 1);
     setRevision(next.revision);
     // 换了一整本：revision 可能往回走（还原、导入），写入链见过的那个数跟着这一本重来（F3）。
     writtenRevisionRef.current = next.revision;
@@ -11786,6 +11791,7 @@ function SessionState({
       dissolveVolume,
       renameChapter,
       setChapterStatuses,
+      bookEpoch,
       relocateChapter,
       deleteChapter,
       deleteMany,

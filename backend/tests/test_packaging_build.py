@@ -101,6 +101,7 @@ def _stage(
     # 示例书的种子（EXP-BATCH46 第 2 条，自查要它在）。
     (version_dir / "app" / "backend" / "seed").mkdir()
     (version_dir / "app" / "backend" / "seed" / "sample_work.json").write_text("{}", encoding="utf-8")
+    (version_dir / "app" / "backend" / "seed" / "sample_book.json").write_text("{}", encoding="utf-8")
     build.copy_tree(build.BUILTIN_SKILLS, version_dir / "app" / "backend" / "builtin_skills", build.BACKEND_SKIP_DIRS)
     (version_dir / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
     (version_dir / "update-signing.pub").write_text(signing.keys_text, encoding="utf-8")
@@ -300,12 +301,14 @@ def test_the_self_check_rejects_a_zip_that_lost_a_builtin_skill_file(tmp_path: P
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
-def test_the_self_check_rejects_a_zip_without_the_sample_book_seed(tmp_path: Path) -> None:
-    # 书架上「打开示例书」造书用的种子（EXP-BATCH46 第 2 条）：包里没有它，那颗按钮一点就 500。
+@pytest.mark.parametrize("seed", ["sample_work.json", "sample_book.json"])
+def test_the_self_check_rejects_a_zip_without_the_sample_book_seed(tmp_path: Path, seed: str) -> None:
+    # 书架上「打开示例书」造书用的种子（EXP-BATCH46 第 2 条；CHAPTERSTATE 第 3 节起书架上用 sample_book.json，命令行照旧 sample_work.json）：
+    # 包里没有它，那颗按钮一点就 500。
     staged = _stage(tmp_path, "macos-arm64")
-    (staged.root / V / "app" / "backend" / "seed" / "sample_work.json").unlink()
+    (staged.root / V / "app" / "backend" / "seed" / seed).unlink()
     out = _zip(tmp_path, staged, "macos-arm64")
-    with pytest.raises(build.BuildError, match="缺 NavelStar/versions/[^/]+/app/backend/seed/sample_work.json"):
+    with pytest.raises(build.BuildError, match=f"缺 NavelStar/versions/[^/]+/app/backend/seed/{seed}"):
         build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
 
 

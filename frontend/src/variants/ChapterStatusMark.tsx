@@ -52,7 +52,7 @@ export function ChapterStatusPicker({ chapter }: { chapter: Chapter }) {
           setAt((held) => (held === null ? { x: box.left, y: box.bottom + 4 } : null));
         }}
         className={`inline-flex items-center gap-1 rounded-md px-1.5 py-px transition hover:bg-(color:--c-f2ede5) ${
-          value === "draft" ? "" : "text-(color:--c-6f6358)"
+          value === "draft" ? "" : "text-(color:--c-7d7268)"
         }`}
       >
         <ChapterStatusMark status={value} />

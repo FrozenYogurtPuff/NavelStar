@@ -355,7 +355,10 @@ describe("字数 · 抬头和侧栏是同一把尺", () => {
   it("抬头那个字数、侧栏那一章的字数：悬停说怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）", () => {
     openWrite();
     const heading = screen.getByRole("heading", { name: "青绫纸" });
-    const header = [...(heading.parentElement?.querySelectorAll("span") ?? [])].find((one) => /^\d+ 字$/.test(one.textContent ?? ""));
+    // 只认写着字数的那一格本身（最里面那一层）：它和「今日 +N」包在同一层里（CHAPTERSTATE 第 2 节）。
+    const header = [...(heading.parentElement?.querySelectorAll("span") ?? [])].find(
+      (one) => one.childElementCount === 0 && /^\d+ 字$/.test(one.textContent ?? ""),
+    );
     expect(header).toHaveAttribute("title", CHARACTER_COUNT_RULE);
     const structure = screen.getAllByRole("complementary")[0];
     const row = within(structure).getByText("青绫纸").closest("button");
@@ -753,7 +756,10 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
      */
     const line = unvolumed.parentElement as HTMLElement;
     expect((line.textContent ?? "").trim().startsWith("·")).toBe(false);
-    expect((line.textContent ?? "").trim()).toBe(
+    // 这一行末尾还有一颗章节状态（CHAPTERSTATE 第 1 节，`ChapterStatusPicker`）：比的是它前面的卷名和号。
+    const picker = line.querySelector("[data-chapter-status-picker]");
+    expect(picker).not.toBeNull();
+    expect((line.textContent ?? "").replace(picker?.textContent ?? "", "").trim()).toBe(
       `${UNVOLUMED_TITLE}·${number.textContent ?? ""}`,
     );
   });

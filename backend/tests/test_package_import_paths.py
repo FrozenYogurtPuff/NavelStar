@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import package_transfer
+from backend import daily_words, package_transfer
 from backend.app import create_app
 from backend.history import create_version, ensure_session_snapshot, list_versions
 from backend.package_transfer import _extract_zip_safely, import_package
@@ -80,6 +80,8 @@ def test_importing_a_package_with_an_escaping_entry_leaves_the_book_exactly_as_i
     payload = _zip([(name, b"must not land"), ("work.sqlite3", (source / "work.sqlite3").read_bytes())])
     # 当天第一次改动前那一份（`history_write_guard`，同所有写）先打掉：要比的是导入这一下有没有往书里写。
     ensure_session_snapshot(target)
+    # 今天写了多少字的起点同是「当天第一次改书之前」那一下记的（`daily_words.ensure_today`，CHAPTERSTATE 第 2 节）：一起先记掉。
+    daily_words.ensure_today(target)
     before_points = [row["id"] for row in list_versions(target) if row["source"] == "before-import"]
     before_files = _files(target)
 

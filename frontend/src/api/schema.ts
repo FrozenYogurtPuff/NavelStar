@@ -2293,6 +2293,26 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
+    "/today-words": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Today Words
+         * @description 今天写了多少字（CHAPTERSTATE 第 2 节，`daily_words`）：今天的起点和此刻的全书字数。只读：今天还没改过书就是 `baseline: null`，不替它记。
+         */
+        get: operations["get_today_words_today_words_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/work/revision": {
         parameters: {
             query?: never;
@@ -9711,6 +9731,19 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * TodayWords
+         * @description `GET /today-words`（CHAPTERSTATE 第 2 节）：今天是哪一天（这台机器的本地日历，`YYYY-MM-DD`）、今天的起点（全书正文字数，今天还没改过这本书是
+         *     `null`）、此刻存下的全书字数。「今日 +N」= 全书字数 − 起点，前端拿自己手上那一份（含还没存下去的草稿）现减。
+         */
+        TodayWords: {
+            /** Day */
+            day: string;
+            /** Baseline */
+            baseline: number | null;
+            /** Total */
+            total: number;
+        };
         /** TombstoneView */
         TombstoneView: {
             /** Id */
@@ -14825,6 +14858,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_today_words_today_words_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayWords"];
                 };
             };
             /** @description Validation Error */

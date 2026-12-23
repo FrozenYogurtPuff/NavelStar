@@ -214,6 +214,7 @@ import { imeComposing } from "../ime";
 import { ChapterNameField } from "./NameField";
 import { RowMenu, useRowMenu } from "./RowMenu";
 import { ChapterStatusMark, ChapterStatusPicker } from "./ChapterStatusMark";
+import { TodayWords } from "./TodayWords";
 import { chapterMenuItems } from "./chapterMenu";
 import { useWrapUpChapter } from "../agent/useWrapUpChapter";
 import { useStructureEdits, volumeMenuItems } from "./structureEdits";
@@ -912,7 +913,7 @@ const ChapterRow = memo(function ChapterRow({
               章节状态的记号（CHAPTERSTATE，`ChapterStatusMark`）跟在名字后面、和名字一起贴着字收窄：名字长了先截名字，记号留着；不挤字数、不盖锁（那两样在行的另一头）。
               草稿不画，这一格就和原来一模一样。
             */}
-            <span className="flex min-w-0 max-w-full items-center gap-1 self-start">
+            <span data-chapter-name="" className="flex min-w-0 max-w-full items-center gap-1 self-start">
             <span
               className={`min-w-0 truncate text-[13.5px] ${
                 current
@@ -8087,8 +8088,12 @@ export function WriteSurface() {
                 */}
                 {/* 悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。 */}
                 {/* ~~字数旁边：本章总览~~——作者 11-15 挪到右边那三行的第三行（见下面）。 */}
-                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-(color:--c-9b9086)">
-                  {manuscriptCharacterCount(text, 0, text.length)} 字
+                <span className="flex shrink-0 items-baseline gap-2">
+                  <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-(color:--c-9b9086)">
+                    {manuscriptCharacterCount(text, 0, text.length)} 字
+                  </span>
+                  {/* 今天写了多少字（CHAPTERSTATE 第 2 节）：这本书今天正文净多了多少，没动过不画。预览提议时不给（那时看的不是作者自己的稿子）。 */}
+                  {!previewing && <TodayWords />}
                 </span>
               </div>
             </div>

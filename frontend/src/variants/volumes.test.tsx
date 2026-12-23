@@ -49,7 +49,9 @@ const structure = () => screen.getAllByRole("complementary")[0];
  */
 function nameCell(title: string) {
   const label = within(structure()).getByText(title);
-  const cell = label.parentElement;
+  // 章名和章节状态的记号包在同一层里（`data-chapter-name`，CHAPTERSTATE 第 1 节）：这一格是它外面那一层。
+  const named = label.closest("[data-chapter-name]") ?? label;
+  const cell = named.parentElement;
   if (cell === null) throw new Error(`「${title}」这一格没有外壳`);
   return cell;
 }
