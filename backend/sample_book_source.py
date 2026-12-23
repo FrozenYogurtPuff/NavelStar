@@ -316,7 +316,7 @@ NODES: list[dict[str, Any]] = [
      "textRefs": [_ref("ref-n3-1", "c3", "b5")]},
     {"id": "n4", "lineId": "l1", "parentId": "n3", "title": "南市放火", "body": "火班先到，巡夜司后到。沈砚越界进火场，拿到半摞空白青绫纸。", "timePointId": "t4",
      "textRefs": [_ref("ref-n4-1", "c4", None)]},
-    {"id": "n9", "lineId": "l1", "parentId": "n3", "title": "火班作证", "body": "纸灰里的油、里面插上的门闩；韩重只肯说一遍「姓程的」。", "timePointId": "t4",
+    {"id": "n9", "lineId": "l1", "parentId": "n3", "title": "火班作证", "body": "纸灰里的油、从外面闩上的门；韩重只肯说一遍「姓程的」。", "timePointId": "t4",
      "textRefs": [_ref("ref-n9-1", "c5", "b15", "c5", "b16")]},
     {"id": "n6", "lineId": "l1", "parentId": None, "title": "当面对质", "body": "卷一的大钩子：第三十七行原来是沈砚自己。程录事留下等人推门。", "timePointId": "t5",
      "textRefs": [_ref("ref-n6-1", "c6", None)]},
