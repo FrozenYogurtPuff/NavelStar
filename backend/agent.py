@@ -1304,8 +1304,60 @@ def _read_chapter_result(deps: AgentDeps, chapter_id: str, paragraph_range: tupl
 PENDING_ELSEWHERE_LIMIT = 20
 PENDING_ELSEWHERE_NOTE = (
     "别的对话里还没处理、动到这一章的提议：这条对话里采纳、拒绝不了它们，书里也还没有它们的改动；和它们一样的不要再提，"
-    "回复里告诉作者在哪条对话里还待处理。"
+    "回复里告诉作者在哪条对话里还待处理。同一张卡、同一样（changes 里已经写着的别名、描述、字段……）已经在里面的不要再提；"
+    "内容要补充的，在回复里说，请作者去那条对话里改。"
 )
+PENDING_ELSEWHERE_CHANGE_LIMIT = 200
+"""`pending_elsewhere` 一行 `changes` 最多多少字（CONTROL 12-23 修 2）。"""
+_CHANGE_HEAD = 60
+
+
+def _head(text: Any, limit: int = _CHANGE_HEAD) -> str:
+    value = " ".join(str(text or "").split())
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def _new_sentences(new: Any, old: Any) -> str:
+    """新那一份里、旧那一份没有的几句（按句号、问号、叹号、换行切）。全都有（只是删了几句）就是新那一份开头。"""
+    pieces = [piece.strip() for piece in re.split(r"(?<=[。！？!?\n])", str(new or "")) if piece.strip()]
+    added = [piece for piece in pieces if piece not in str(old or "")]
+    return "".join(added) if added else str(new or "")
+
+
+def _change_line(work: Mapping[str, Any], item: Mapping[str, Any]) -> str:
+    """一条待处理提议改了什么，说人话、短（`pending_elsewhere` 的 `changes`）：别名、描述新加的那几句开头、字段、章纲开头、新卡的分类和描述开头、
+    关系线上的字。认不出的那几类只说是哪一类。"""
+    kind = str(item.get("kind"))
+    raw_payload, raw_base = item.get("payload"), item.get("base")
+    payload: Mapping[str, Any] = raw_payload if isinstance(raw_payload, Mapping) else {}
+    base: Mapping[str, Any] = raw_base if isinstance(raw_base, Mapping) else {}
+    if kind == "chapter.outline":
+        return f"章纲：{_head(payload.get('outline'))}"
+    if kind == "card.add":
+        kind_name = str(payload.get("type") or payload.get("card_type") or "未分类")
+        return f"新卡（{kind_name}）：{_head(payload.get('description'))}"
+    if kind == "relation.add":
+        return f"新关系：{_head(payload.get('value'))}"
+    if kind == "card.description":
+        return f"描述：{_head(_new_sentences(payload.get('description'), base.get('description')))}"
+    if kind == "card.fields":
+        parts: list[str] = []
+        if "aliases" in payload:
+            aliases = [str(one) for one in payload.get("aliases") or []]
+            parts.append(f"别名：{'、'.join(aliases) if aliases else '清空'}")
+        if "value" in payload:
+            parts.append(f"线上的字：{_head(payload.get('value'))}")
+        fields = payload.get("fields")
+        if isinstance(fields, Mapping):
+            parts.extend(f"字段「{name}」：{_head(value, 30) if value not in (None, '') else '清空'}" for name, value in fields.items())
+        if "title" in payload:
+            parts.append(f"改名：{_head(payload.get('title'), 30)}")
+        if "type" in payload or "card_type" in payload:
+            parts.append(f"分类：{_head(payload.get('type') or payload.get('card_type') or '未分类', 30)}")
+        return "；".join(parts) if parts else kind
+    if kind == "card.existence":
+        return "在场区间"
+    return kind
 
 
 def _names_in_text(names: Sequence[Any], text: str) -> bool:
@@ -1324,13 +1376,27 @@ def _work_items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return [one for one in rows if isinstance(one, Mapping)] if isinstance(rows, list) else []
 
 
-def _touches_chapter(work: Mapping[str, Any], item: Mapping[str, Any], chapter: Mapping[str, Any], time_id: str | None) -> bool:
+def _item_card_id(item: Mapping[str, Any]) -> str | None:
+    """一条设定卡 / 关系卡提议改的是哪一张（新建的那一张是它新的 id）；别的类是 `None`。"""
+    kind = str(item.get("kind"))
+    if not kind.startswith(("card.", "relation.")):
+        return None
+    target, payload = item.get("target"), item.get("payload")
+    for source in (target, payload):
+        if isinstance(source, Mapping) and isinstance(source.get("id"), str):
+            return str(source["id"])
+    return None
+
+
+def _touches_chapter(work: Mapping[str, Any], item: Mapping[str, Any], chapter: Mapping[str, Any], time_id: str | None,
+                     more_names: Mapping[str, Sequence[Any]] | None = None) -> bool:
     """别的对话里的一条待处理提议动没动到这一章：
     - 目标、内容里写着这一章的 id（章纲、节拍、正文、对应正文、拆合章……）；
     - 设定卡、关系卡那几类写在这一章的故事时间那一刻（`at`、在场区间）；
     - 新建的卡：名字或别名在这一章正文里出现；新建的关系卡：两头的卡名字都在这一章正文里出现；
     - 动已有的设定卡（改描述、补别名、改字段、改名……）：那张卡的名字或别名（卡上现有的 + 这条提议里新给的）在这一章正文里出现；
       动已有的关系卡：它的别名，或者两头的卡名字都在这一章正文里出现。没有时间点的书（更新都提在 `origin`）靠的就是这一条（CONTROL 12-23 第二次试跑）。
+      `more_names`：同一批待处理提议里给这张卡新加的别名（卡名是全名、正文只叫小名时，改描述那一条靠补别名那一条带来的小名认上，CONTROL 12-23 修 2）。
     """
     chapter_id = str(chapter.get("id"))
     raw_target, raw_payload = item.get("target"), item.get("payload")
@@ -1351,7 +1417,8 @@ def _touches_chapter(work: Mapping[str, Any], item: Mapping[str, Any], chapter: 
     if kind == "relation.add":
         return all(_names_in_text(_card_names(work, target.get(end)), text) for end in ("a_id", "b_id"))
     card_id = target.get("id")
-    if _names_in_text([*_card_names(work, card_id), *given], text):
+    extra = list((more_names or {}).get(str(card_id), []))
+    if _names_in_text([*_card_names(work, card_id), *given, *extra], text):
         return True
     relation = next((one for one in _work_items(work, "relations") if one.get("id") == card_id), None)
     if relation is None:
@@ -1366,12 +1433,25 @@ def pending_elsewhere(work: Mapping[str, Any], package: str | None, thread_id: s
 
     同一条对话里的待定提议不在这里：开场「还在待定的提议」那一段列着、读工具叠着。这里只补**别的对话里**的——换一条对话再收尾，那几条两样都看不见。
     一条都没有就整格不出（不给每一次读章多加字）。**同一条对话里改同一样东西的几条合成一行**（`kinds` 列着是哪几类），最多列 `PENDING_ELSEWHERE_LIMIT`
-    行，另给条数总数——一张卡改了好几处，不占满名额（CONTROL 12-23）。每行：改的是谁、哪几类、在哪条对话（标题，没有就是第一句）。
+    行，另给条数总数——一张卡改了好几处，不占满名额（CONTROL 12-23）。每行：改的是谁、哪几类、改了什么（`changes`，人话、一行不超过
+    `PENDING_ELSEWHERE_CHANGE_LIMIT` 字：只给 `kinds` 时模型把补别名读成「字段待处理」、转头又提了一遍，修 2 第 2 条）、在哪条对话（标题，没有就是第一句）。
+    一张卡有一条算动到这一章，这张卡别的待处理提议全都算上（修 2 第 1 条）。
     """
     if package is None or thread_id is None:
         return {}
     time_id = time.get("id") if isinstance(time, Mapping) and isinstance(time.get("id"), str) else None
-    hits = [item for item in list_pending_items_elsewhere(package, thread_id) if _touches_chapter(work, item, chapter, time_id)]
+    pending = list_pending_items_elsewhere(package, thread_id)
+    # 同一批待处理提议里给每张卡新加的别名：卡名认不上时拿它认（修 2 第 1 条）。
+    more_names: dict[str, list[Any]] = {}
+    for item in pending:
+        card_id, payload = _item_card_id(item), item.get("payload")
+        if card_id is not None and isinstance(payload, Mapping) and isinstance(payload.get("aliases"), list):
+            more_names.setdefault(card_id, []).extend(payload["aliases"])
+    touching = [item for item in pending if _touches_chapter(work, item, chapter, time_id, more_names)]
+    # 一张卡有一条算动到这一章，这张卡别的待处理提议全都算上（江可可补别名认上了、改描述那一条正文里只叫「可可」认不上，修 2 第 1 条）。
+    cards = {card_id for card_id in map(_item_card_id, touching) if card_id is not None}
+    touching_ids = {str(item["id"]) for item in touching}
+    hits = [item for item in pending if str(item["id"]) in touching_ids or _item_card_id(item) in cards]
     if not hits:
         return {}
     labels = {str(one["threadId"]): str(one.get("title") or one.get("firstMessage") or "（没有标题）")[:30]
@@ -1380,9 +1460,11 @@ def pending_elsewhere(work: Mapping[str, Any], package: str | None, thread_id: s
     for item in hits:
         name = _proposal_target_name(dict(work), item)
         key = (str(item["threadId"]), name)
-        row = rows.setdefault(key, {"target": name, "kinds": [], "thread": labels.get(key[0], "另一条对话")})
+        row = rows.setdefault(key, {"target": name, "kinds": [], "changes": [], "thread": labels.get(key[0], "另一条对话")})
         row["kinds"].append(str(item["kind"]))
-    listed = list(rows.values())[:PENDING_ELSEWHERE_LIMIT]
+        row["changes"].append(_change_line(work, item))
+    listed = [{**row, "changes": _head("；".join(row["changes"]), PENDING_ELSEWHERE_CHANGE_LIMIT)}
+              for row in list(rows.values())[:PENDING_ELSEWHERE_LIMIT]]
     return {"pending_elsewhere": listed, "pending_elsewhere_total": len(hits), "pending_elsewhere_note": PENDING_ELSEWHERE_NOTE}
 
 
