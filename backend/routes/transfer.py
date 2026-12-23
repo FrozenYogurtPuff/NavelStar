@@ -8,10 +8,10 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field, model_validator
 from starlette.background import BackgroundTask
@@ -31,7 +31,13 @@ from ..data_migration import (
     stage_import,
 )
 from ..history import before_import
-from ..manuscript_export import export_manuscript_text
+from ..manuscript_export import (
+    ExportFiles,
+    ExportFormat,
+    ExportScope,
+    ExportSelectionError,
+    export_manuscript,
+)
 from ..package_transfer import ExportChoice, export_package, export_parts
 from ..response_models import (
     BackupCopyFacts,
@@ -183,19 +189,29 @@ def register(app: FastAPI) -> None:
     # 两处导出都回 `no-store`（同数据迁移导出，CONTROL 10-30）：整书 TXT 是整本书的正文、作品包连历史版本，别进浏览器的缓存。
     # 写成注释不写 docstring：docstring 会进 OpenAPI 的说明、schema.ts 跟着变。
     @app.get("/export/manuscript", response_model=None)
-    def export_current_manuscript(package: str | None = None) -> Response:
+    def export_current_manuscript(
+        package: str | None = None,
+        format: ExportFormat = "txt",
+        files: ExportFiles = "one",
+        scope: ExportScope = "all",
+        volumes: Annotated[list[str] | None, Query()] = None,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> Response:
+        # 「导出整书」那个小框（EXPORTUSE）：格式 / 范围 / 一个还是每章一个。什么都不带就是原来那一份 TXT，逐字节不变。
         selected = selected_package(package)
         work = load_work(selected)
-        content = export_manuscript_text(work)
-        filename = f"{work['title']}.txt"
-        ascii_filename = "manuscript.txt"
+        try:
+            artifact = export_manuscript(work, format, files, scope, volumes or [], start, end)
+        except ExportSelectionError as refused:
+            return JSONResponse(status_code=400, content={"error": "bad_selection", "detail": refused.message})
         disposition = (
-            f'attachment; filename="{ascii_filename}"; '
-            f"filename*=UTF-8''{quote(filename)}"
+            f'attachment; filename="{artifact.ascii_filename}"; '
+            f"filename*=UTF-8''{quote(artifact.filename)}"
         )
         return Response(
-            content=content,
-            media_type="text/plain",
+            content=artifact.content,
+            media_type=artifact.media_type,
             headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
         )
 

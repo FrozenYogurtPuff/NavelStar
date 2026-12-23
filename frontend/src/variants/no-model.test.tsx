@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
-import { MANUSCRIPT_EXPORT_ACTION } from "../manuscriptExport";
+import { MANUSCRIPT_EXPORT_ACTION, MANUSCRIPT_EXPORT_CONFIRM } from "../manuscriptExport";
 import { SessionProvider } from "../session";
 import { TXT_CHOOSE_LABEL, TXT_IMPORT_ACTION } from "../txtImport";
 import { VariantA } from "./VariantA";
@@ -214,9 +214,11 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
     const calls = await openWriteWithoutModel();
 
     openWorkMenu();
-    const entry = screen.getByRole("button", { name: MANUSCRIPT_EXPORT_ACTION });
+    const entry = screen.getByRole("button", { name: `${MANUSCRIPT_EXPORT_ACTION}…` });
     expect(entry).toBeEnabled();
     fireEvent.click(entry);
+    // EXPORTUSE：菜单那一颗先开小框，框里「导出」才发（缺省那一种，发的还是原来那一条）。
+    fireEvent.click(within(screen.getByRole("dialog", { name: MANUSCRIPT_EXPORT_ACTION })).getByRole("button", { name: MANUSCRIPT_EXPORT_CONFIRM }));
 
     await waitFor(() =>
       expect(calls).toContainEqual({ url: "/api/export/manuscript", method: "GET", body: null }),

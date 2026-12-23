@@ -20,9 +20,14 @@ import { SettingsWorkbench } from "./SettingsWorkbench";
 import { DebugPage } from "../debug/DebugPage";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import {
+  exportVolumeRows,
   MANUSCRIPT_EXPORT_ACTION,
   manuscriptExportMessage,
+  manuscriptExportQuery,
+  manuscriptFallbackFilename,
+  type ManuscriptExportChoice,
 } from "../manuscriptExport";
+import { ManuscriptExportDialog } from "./ManuscriptExportDialog";
 import { saveBlob } from "../packages/download";
 import { blockedBefore, EXIT_BLOCKED, EXIT_SAVING, leaveGate, RETRY_SAVE_ACTION, settleBeforeLeaving } from "../packages/library";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice";
@@ -558,7 +563,8 @@ function TopBar({
    * 的就是再导一份。加一道闸的结果是第二次点击悄悄没反应，而按钮那时已经不在屏幕上
    * 了，没有地方能把「正在导」这件事说给他听。
    */
-  const runManuscriptExport = async () => {
+  const [manuscriptExportOpen, setManuscriptExportOpen] = useState(false);
+  const runManuscriptExport = async (choice: ManuscriptExportChoice) => {
     // 有改动没保存成功就不导出（EXP-BATCH4 B8，同切换书那一道、那一句）：~~照样导出、报成功~~——导出的文字里少了那一笔。
     const leave = await settleBeforeLeaving({
       flushAllWrites: session.flushAllWrites,
@@ -569,7 +575,7 @@ function TopBar({
       setManuscriptNotice(blockedBefore("导出"));
       return;
     }
-    const result = await exportManuscriptText();
+    const result = await exportManuscriptText(manuscriptExportQuery(choice), manuscriptFallbackFilename(choice));
     // 取回来了才交给浏览器；失败那一路什么都不存，只说话。同 `PackagePanel`。
     if (result.ok) saveBlob(result.value.blob, result.value.filename);
     setManuscriptNotice(manuscriptExportMessage(result));
@@ -748,11 +754,12 @@ function TopBar({
               type="button"
               onClick={() => {
                 close();
-                void runManuscriptExport();
+                // 先开那个小框（EXPORTUSE）：格式 / 范围 / 文件，缺省是原来那一种；点「导出」才走下面那一道和那一句。
+                setManuscriptExportOpen(true);
               }}
               className={menuItem}
             >
-              <Glyph name="export" />{MANUSCRIPT_EXPORT_ACTION}
+              <Glyph name="export" />{MANUSCRIPT_EXPORT_ACTION}…
             </button>
             <Rule className="my-1" />
             {/*
@@ -814,6 +821,17 @@ function TopBar({
           />,
           document.body,
         )}
+      {manuscriptExportOpen && (
+        <ManuscriptExportDialog
+          volumes={exportVolumeRows(session.planWork)}
+          chapterCount={session.planWork.chapters.length}
+          onCancel={() => setManuscriptExportOpen(false)}
+          onExport={(choice) => {
+            setManuscriptExportOpen(false);
+            void runManuscriptExport(choice);
+          }}
+        />
+      )}
       {txtOpen &&
         createPortal(
           <TxtImportPanel

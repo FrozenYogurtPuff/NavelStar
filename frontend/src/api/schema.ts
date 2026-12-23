@@ -10213,6 +10213,12 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                format?: "txt" | "docx";
+                files?: "one" | "chapters";
+                scope?: "all" | "volumes" | "range";
+                volumes?: string[] | null;
+                start?: number | null;
+                end?: number | null;
             };
             header?: never;
             path?: never;

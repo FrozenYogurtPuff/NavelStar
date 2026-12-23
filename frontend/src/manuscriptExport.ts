@@ -55,3 +55,184 @@ export function manuscriptExportMessage(
     ? `已经把整书交给浏览器下载：${result.value.filename}。`
     : `${failedLine("导出整书失败：", reasonOf(result.failure))}作品未改动。`;
 }
+
+// ---------------------------------------------------------------------------
+// 「导出整书」那个小框（EXPORTUSE）：格式、范围、文件
+// ---------------------------------------------------------------------------
+
+export type ManuscriptFormat = "txt" | "docx";
+export type ManuscriptFiles = "one" | "chapters";
+export type ManuscriptScope = "all" | "volumes" | "range";
+
+/** 框里选的那几样。`volumeIds` 只在选卷时用，`start` / `end` 只在选一段章时用（都是全书里的章号）。 */
+export type ManuscriptExportChoice = {
+  format: ManuscriptFormat;
+  files: ManuscriptFiles;
+  scope: ManuscriptScope;
+  volumeIds: string[];
+  start: number | null;
+  end: number | null;
+};
+
+/** 缺省：TXT、整本、一个文件——就是原来那一份。 */
+export const DEFAULT_MANUSCRIPT_EXPORT: ManuscriptExportChoice = {
+  format: "txt",
+  files: "one",
+  scope: "all",
+  volumeIds: [],
+  start: null,
+  end: null,
+};
+
+export const MANUSCRIPT_FORMAT_LABELS: Readonly<Record<ManuscriptFormat, string>> = { txt: "TXT", docx: "Word" };
+export const MANUSCRIPT_SCOPE_LABELS: Readonly<Record<ManuscriptScope, string>> = {
+  all: "整本",
+  volumes: "选卷",
+  range: "选章节",
+};
+export const MANUSCRIPT_FILES_LABELS: Readonly<Record<ManuscriptFiles, string>> = {
+  one: "一个文件",
+  chapters: "每章一个文件",
+};
+export const MANUSCRIPT_EXPORT_CONFIRM = "导出";
+export const MANUSCRIPT_EXPORT_FILES_NOTE = "每章一个文件时下载一个 zip。";
+
+/** 上次选的记在这台电脑的浏览器里（只记这一把钥匙）。 */
+export const MANUSCRIPT_EXPORT_KEY = "navelstar.manuscript-export";
+
+function isFormat(value: unknown): value is ManuscriptFormat {
+  return value === "txt" || value === "docx";
+}
+function isFiles(value: unknown): value is ManuscriptFiles {
+  return value === "one" || value === "chapters";
+}
+function isScope(value: unknown): value is ManuscriptScope {
+  return value === "all" || value === "volumes" || value === "range";
+}
+function wholeOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+/** 读上次选的。读不出、被改坏的那几格回缺省，不整份作废。 */
+export function loadManuscriptExportChoice(storage: Pick<Storage, "getItem"> | null = safeStorage()): ManuscriptExportChoice {
+  let raw: unknown = null;
+  try {
+    const text = storage?.getItem(MANUSCRIPT_EXPORT_KEY) ?? null;
+    raw = text === null ? null : JSON.parse(text);
+  } catch {
+    raw = null;
+  }
+  if (typeof raw !== "object" || raw === null) return { ...DEFAULT_MANUSCRIPT_EXPORT };
+  const held = raw as Record<string, unknown>;
+  return {
+    format: isFormat(held.format) ? held.format : DEFAULT_MANUSCRIPT_EXPORT.format,
+    files: isFiles(held.files) ? held.files : DEFAULT_MANUSCRIPT_EXPORT.files,
+    scope: isScope(held.scope) ? held.scope : DEFAULT_MANUSCRIPT_EXPORT.scope,
+    volumeIds: Array.isArray(held.volumeIds) ? held.volumeIds.filter((id): id is string => typeof id === "string") : [],
+    start: wholeOrNull(held.start),
+    end: wholeOrNull(held.end),
+  };
+}
+
+export function saveManuscriptExportChoice(
+  choice: ManuscriptExportChoice,
+  storage: Pick<Storage, "setItem"> | null = safeStorage(),
+): void {
+  try {
+    storage?.setItem(MANUSCRIPT_EXPORT_KEY, JSON.stringify(choice));
+  } catch {
+    // 存不下（无痕模式、满了）：这一次照导，下次回缺省。
+  }
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** 这本书里能选的卷：按排布、带全书卷号，和这一卷里几章、从第几章到第几章（后端 `manuscript_export.arrange` 同一个排法）。 */
+export type ExportVolumeRow = { id: string; number: number; title: string; label: string; chapters: number };
+
+export function exportVolumeRows(work: {
+  volumes: readonly { id: string; position: number; title: string }[];
+  chapters: readonly { volumeId: string | null }[];
+}): ExportVolumeRow[] {
+  const sorted = [...work.volumes].sort((a, b) => a.position - b.position);
+  return sorted.map((volume, index) => {
+    const number = index + 1;
+    return {
+      id: volume.id,
+      number,
+      title: volume.title,
+      label: volume.title === "" ? `第${number}卷` : `第${number}卷 ${volume.title}`,
+      chapters: work.chapters.filter((chapter) => chapter.volumeId === volume.id).length,
+    };
+  });
+}
+
+/**
+ * 上次选的放到这一本书上：卷只留这本书里还有的；章号夹进 1..总章数；夹不出来的回整段。
+ * 这本书没有卷就不能选卷（回整本）；一章都没有不能分章。
+ */
+export function fitManuscriptExportChoice(
+  choice: ManuscriptExportChoice,
+  volumes: readonly ExportVolumeRow[],
+  chapterCount: number,
+): ManuscriptExportChoice {
+  const known = new Set(volumes.map((volume) => volume.id));
+  const volumeIds = choice.volumeIds.filter((id) => known.has(id));
+  const clamp = (value: number | null, fallback: number) =>
+    value === null ? fallback : Math.min(Math.max(value, 1), Math.max(chapterCount, 1));
+  let start = clamp(choice.start, 1);
+  let end = clamp(choice.end, Math.max(chapterCount, 1));
+  if (start > end) [start, end] = [1, Math.max(chapterCount, 1)];
+  const scope: ManuscriptScope = choice.scope === "volumes" && volumes.length === 0 ? "all" : choice.scope;
+  return {
+    ...choice,
+    scope,
+    volumeIds: volumeIds.length > 0 ? volumeIds : volumes.map((volume) => volume.id),
+    start,
+    end,
+  };
+}
+
+/** 选的这一份为什么导不了（导出那颗灰着时旁边说的那一句）；导得了是 `null`。 */
+export function manuscriptExportProblem(choice: ManuscriptExportChoice, chapterCount: number): string | null {
+  if (choice.scope === "volumes" && choice.volumeIds.length === 0) return "至少选一卷";
+  if (choice.scope === "range") {
+    const { start, end } = choice;
+    if (start === null || end === null || start < 1 || end > chapterCount || start > end) {
+      return chapterCount === 0 ? "这本书还没有章节" : `章号要在 1 到 ${chapterCount} 之间`;
+    }
+  }
+  if (choice.files === "chapters" && chapterCount === 0) return "这本书还没有章节";
+  return null;
+}
+
+/**
+ * 发给 `GET /export/manuscript` 的查询串。缺省那几格不写：整本、TXT、一个文件发出去就是原来那一条 `/export/manuscript`，一个字不差。
+ */
+export function manuscriptExportQuery(choice: ManuscriptExportChoice): string {
+  const query = new URLSearchParams();
+  if (choice.format !== "txt") query.set("format", choice.format);
+  if (choice.files !== "one") query.set("files", choice.files);
+  if (choice.scope === "volumes") {
+    query.set("scope", "volumes");
+    for (const id of choice.volumeIds) query.append("volumes", id);
+  } else if (choice.scope === "range") {
+    query.set("scope", "range");
+    query.set("start", String(choice.start));
+    query.set("end", String(choice.end));
+  }
+  const text = query.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
+/** 后端没说名字时用哪一个（同那条路由 `Content-Disposition` 里 ASCII 的那半）。 */
+export function manuscriptFallbackFilename(choice: Pick<ManuscriptExportChoice, "format" | "files">): string {
+  if (choice.files === "chapters") return "manuscript.zip";
+  return choice.format === "docx" ? "manuscript.docx" : "manuscript.txt";
+}

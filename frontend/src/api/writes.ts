@@ -1964,15 +1964,20 @@ function utf8FilenameOf(response: Response, fallback: string = MANUSCRIPT_FALLBA
  * 失败时后端回的仍然是 `{"error","detail"}`（`package_not_found` 404 /
  * `unsupported_schema` 409），那一半是 JSON，读得出来。
  */
-export async function exportManuscriptText(): Promise<Fetched<ManuscriptArtifact>> {
-  const sent = await attempt("/export/manuscript", { method: "GET" });
+export async function exportManuscriptText(
+  query = "",
+  fallbackFilename: string = MANUSCRIPT_FALLBACK_FILENAME,
+): Promise<Fetched<ManuscriptArtifact>> {
+  // `query` 是「导出整书」框里选的那几样（`manuscriptExport.ts` 的 `manuscriptExportQuery`）；缺省是空串，发的就是原来那一条。
+  // Word / 每章一个文件回的是 docx / zip：名字照旧只认回话里的 `filename*`，取不到用框里那种格式的兜底名。
+  const sent = await attempt(`/export/manuscript${query}`, { method: "GET" });
   if (!sent.ok) return sent;
   if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
   return {
     ok: true,
     value: {
       blob: await sent.response.blob(),
-      filename: utf8FilenameOf(sent.response),
+      filename: utf8FilenameOf(sent.response, fallbackFilename),
     },
   };
 }
