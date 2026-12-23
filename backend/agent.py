@@ -1308,22 +1308,56 @@ PENDING_ELSEWHERE_NOTE = (
 )
 
 
-def _touches_chapter(item: Mapping[str, Any], chapter: Mapping[str, Any], time_id: str | None) -> bool:
-    """别的对话里的一条待处理提议动没动到这一章：目标、内容里写着这一章的 id（章纲、节拍、正文、对应正文、拆合章……）；设定卡、关系卡那几类
-    写在这一章的故事时间那一刻（`at`、在场区间）；新建的卡、关系卡，名字（或别名）在这一章正文里出现。"""
+def _names_in_text(names: Sequence[Any], text: str) -> bool:
+    """有一个名字（去掉首尾空白、至少两个字：一个字的叫法字面误命中太多，同 `lookup_name`）在这段正文里出现。"""
+    return any(isinstance(name, str) and len(name.strip()) >= 2 and name.strip() in text for name in names)
+
+
+def _card_names(work: Mapping[str, Any], card_id: Any) -> list[Any]:
+    """书里一张概念卡的名字和别名；没有这张卡是空的。"""
+    card = next((one for one in _work_items(work, "concepts") if one.get("id") == card_id), None)
+    return [] if card is None else [card.get("title"), *(card.get("aliases") or [])]
+
+
+def _work_items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    rows = work.get(key)
+    return [one for one in rows if isinstance(one, Mapping)] if isinstance(rows, list) else []
+
+
+def _touches_chapter(work: Mapping[str, Any], item: Mapping[str, Any], chapter: Mapping[str, Any], time_id: str | None) -> bool:
+    """别的对话里的一条待处理提议动没动到这一章：
+    - 目标、内容里写着这一章的 id（章纲、节拍、正文、对应正文、拆合章……）；
+    - 设定卡、关系卡那几类写在这一章的故事时间那一刻（`at`、在场区间）；
+    - 新建的卡：名字或别名在这一章正文里出现；新建的关系卡：两头的卡名字都在这一章正文里出现；
+    - 动已有的设定卡（改描述、补别名、改字段、改名……）：那张卡的名字或别名（卡上现有的 + 这条提议里新给的）在这一章正文里出现；
+      动已有的关系卡：它的别名，或者两头的卡名字都在这一章正文里出现。没有时间点的书（更新都提在 `origin`）靠的就是这一条（CONTROL 12-23 第二次试跑）。
+    """
     chapter_id = str(chapter.get("id"))
-    blob = json.dumps([item.get("target"), item.get("payload")], ensure_ascii=False)
+    raw_target, raw_payload = item.get("target"), item.get("payload")
+    target: Mapping[str, Any] = raw_target if isinstance(raw_target, Mapping) else {}
+    payload: Mapping[str, Any] = raw_payload if isinstance(raw_payload, Mapping) else {}
+    blob = json.dumps([target, payload], ensure_ascii=False)
     if f'"{chapter_id}"' in blob:
         return True
     kind = str(item.get("kind"))
-    if time_id is not None and kind.startswith(("card.", "relation.")) and f'"{time_id}"' in blob:
+    if not kind.startswith(("card.", "relation.")):
+        return False
+    if time_id is not None and f'"{time_id}"' in blob:
         return True
-    if kind in {"card.add", "relation.add"}:
-        payload = item.get("payload")
-        names = [payload.get("title"), *(payload.get("aliases") or [])] if isinstance(payload, Mapping) else []
-        text = str(chapter.get("text", ""))
-        return any(isinstance(name, str) and len(name.strip()) >= 2 and name.strip() in text for name in names)
-    return False
+    text = str(chapter.get("text", ""))
+    given = [payload.get("title"), *(payload.get("aliases") or [])]
+    if kind == "card.add":
+        return _names_in_text(given, text)
+    if kind == "relation.add":
+        return all(_names_in_text(_card_names(work, target.get(end)), text) for end in ("a_id", "b_id"))
+    card_id = target.get("id")
+    if _names_in_text([*_card_names(work, card_id), *given], text):
+        return True
+    relation = next((one for one in _work_items(work, "relations") if one.get("id") == card_id), None)
+    if relation is None:
+        return False
+    ends = [relation.get(key, relation.get(alt)) for key, alt in (("aId", "a_id"), ("bId", "b_id"))]
+    return _names_in_text(relation.get("aliases") or [], text) or all(_names_in_text(_card_names(work, end), text) for end in ends)
 
 
 def pending_elsewhere(work: Mapping[str, Any], package: str | None, thread_id: str | None, chapter: Mapping[str, Any],
@@ -1331,19 +1365,24 @@ def pending_elsewhere(work: Mapping[str, Any], package: str | None, thread_id: s
     """`read_chapter` 回包里的 `pending_elsewhere`（单子 WRAPUP 第 4 条：同一章收尾第二次，上一次没处理的提议要看得到、不重复提）。
 
     同一条对话里的待定提议不在这里：开场「还在待定的提议」那一段列着、读工具叠着。这里只补**别的对话里**的——换一条对话再收尾，那几条两样都看不见。
-    一条都没有就整格不出（不给每一次读章多加字）；最多列 `PENDING_ELSEWHERE_LIMIT` 条，另给总数。每条：哪一类、改的是谁、在哪条对话（标题，没有就是第一句）。
+    一条都没有就整格不出（不给每一次读章多加字）。**同一条对话里改同一样东西的几条合成一行**（`kinds` 列着是哪几类），最多列 `PENDING_ELSEWHERE_LIMIT`
+    行，另给条数总数——一张卡改了好几处，不占满名额（CONTROL 12-23）。每行：改的是谁、哪几类、在哪条对话（标题，没有就是第一句）。
     """
     if package is None or thread_id is None:
         return {}
     time_id = time.get("id") if isinstance(time, Mapping) and isinstance(time.get("id"), str) else None
-    hits = [item for item in list_pending_items_elsewhere(package, thread_id) if _touches_chapter(item, chapter, time_id)]
+    hits = [item for item in list_pending_items_elsewhere(package, thread_id) if _touches_chapter(work, item, chapter, time_id)]
     if not hits:
         return {}
     labels = {str(one["threadId"]): str(one.get("title") or one.get("firstMessage") or "（没有标题）")[:30]
               for one in list_thread_summaries(package)}
-    listed = [{"kind": str(item["kind"]), "target": _proposal_target_name(dict(work), item),
-               "thread": labels.get(str(item["threadId"]), "另一条对话")}
-              for item in hits[:PENDING_ELSEWHERE_LIMIT]]
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in hits:
+        name = _proposal_target_name(dict(work), item)
+        key = (str(item["threadId"]), name)
+        row = rows.setdefault(key, {"target": name, "kinds": [], "thread": labels.get(key[0], "另一条对话")})
+        row["kinds"].append(str(item["kind"]))
+    listed = list(rows.values())[:PENDING_ELSEWHERE_LIMIT]
     return {"pending_elsewhere": listed, "pending_elsewhere_total": len(hits), "pending_elsewhere_note": PENDING_ELSEWHERE_NOTE}
 
 
