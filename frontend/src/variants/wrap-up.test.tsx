@@ -6,6 +6,7 @@ import { useWrapUpChapter } from "../agent/useWrapUpChapter";
 import { requestWrapUp, WRAP_UP_EMPTY, WRAP_UP_MENU_LABEL, WRAP_UP_ONE_CHAPTER, WRAP_UP_SKILL_ID, wrapUpAsk, wrapUpBlocked, wrapUpSentence, type WrapUpLink } from "../agent/wrapUp";
 import { cardContext } from "../cardTemplates";
 import { work } from "../fixture";
+import { chatDraftOf } from "../agent/chatDrafts";
 import type { ChatDraft } from "../agent/chatDrafts";
 import type { DraftMention } from "../mentionLinks";
 import { SessionProvider } from "../session";
@@ -39,7 +40,7 @@ const skill = (id: string, extra: Partial<SkillSummary> = {}): SkillSummary => (
   ...extra,
 });
 
-type Chat = { forwardedProps: Record<string, unknown>; question: string };
+type Chat = { forwardedProps: Record<string, unknown>; question: string; threadId: string; focus: unknown };
 
 function stubBackend(skills: SkillSummary[] = [skill("内置技能总览"), skill(WRAP_UP_SKILL_ID)]) {
   const chats: Chat[] = [];
@@ -54,8 +55,9 @@ function stubBackend(skills: SkillSummary[] = [skill("内置技能总览"), skil
       if (path === "/api/agent/chat") {
         const body = JSON.parse(String(init?.body)) as { forwardedProps: Record<string, unknown>; messages: { role: string; content: string }[] };
         const question = [...body.messages].reverse().find((one) => one.role === "user")?.content ?? "";
-        chats.push({ forwardedProps: body.forwardedProps, question });
-        const threadId = (init?.headers as Record<string, string>)["x-agent-thread-id"];
+        const headers = init?.headers as Record<string, string>;
+        const threadId = headers["x-agent-thread-id"];
+        chats.push({ forwardedProps: body.forwardedProps, question, threadId, focus: JSON.parse(headers["x-agent-focus"] ?? "null") });
         const events = [
           { type: "RUN_STARTED", threadId, runId: "run-1" },
           { type: "TEXT_MESSAGE_START", messageId: "a-1", role: "assistant" },
@@ -237,3 +239,88 @@ describe("章树右键那一项（CHAPTERSTATE 的章菜单，`chapterMenu.ts`�
     expect(WRAP_UP_ONE_CHAPTER).toBe("一次只能收尾一章");
   });
 });
+
+describe("先切到那一章（WRAPUP 修 1）", () => {
+  const structure = () => screen.getAllByRole("complementary")[0];
+  const chapterButton = (id: string) => {
+    const button = structure().querySelector<HTMLButtonElement>(`[data-tree-row="${id}"] [data-chapter-row] > button`);
+    if (button === null) throw new Error(`章 ${id} 那一行不在树上`);
+    return button;
+  };
+  const chapterRow = (id: string) => chapterButton(id).parentElement as HTMLElement;
+  const wrapItem = () => within(screen.getByRole("menu")).getByRole("menuitem", { name: WRAP_UP_MENU_LABEL });
+  /** 当前章：只有它那一行的按钮带 `aria-expanded`（收 / 开节拍）。 */
+  const current = () => [...structure().querySelectorAll<HTMLElement>("[data-tree-row]")].find((row) => row.querySelector("[data-chapter-row] > button[aria-expanded]") !== null)?.dataset.treeRow;
+  async function send() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("停在第 1 章、右键第 2 章：正文切到第 2 章，发出去的焦点、清单里的「本章」都是第 2 章", async () => {
+    const { chats } = stubBackend();
+    open();
+    fireEvent.click(chapterButton("c1"));
+    expect(current()).toBe("c1");
+    fireEvent.contextMenu(chapterRow("c2"));
+    fireEvent.click(wrapItem());
+    expect(current()).toBe("c2");
+    await waitFor(() => expect(box().value).toBe(SENTENCE));
+    expect(document.querySelector("[data-context-chips]")?.textContent).toContain("名册");
+    await send();
+    await waitFor(() => expect(chats).toHaveLength(1));
+    expect(chats[0].focus).toEqual({ kind: "chapter", id: "c2" });
+    // 「本章」那一段是第 2 章（送出去的清单正文）。
+    expect(String(chats[0].forwardedProps["contextText"])).toContain("名册上第三十七行被墨点过。");
+  });
+
+  it("右键正开着的那一章：不切（不收起它的节拍），照样备好", async () => {
+    stubBackend();
+    open();
+    fireEvent.click(chapterButton("c2"));
+    const expanded = chapterButton("c2").getAttribute("aria-expanded");
+    fireEvent.contextMenu(chapterRow("c2"));
+    fireEvent.click(wrapItem());
+    expect(current()).toBe("c2");
+    expect(chapterButton("c2").getAttribute("aria-expanded")).toBe(expanded);
+    await waitFor(() => expect(box().value).toBe(SENTENCE));
+  });
+
+  it("开着一条别的章的对话、框里有没发的字：这一句不进那一条，另开一条新对话备好；那一条框里的字原样还在", async () => {
+    const { chats } = stubBackend();
+    open();
+    fireEvent.click(chapterButton("c1"));
+    fireEvent.change(box(), { target: { value: "先看看第一章" } });
+    await send();
+    await waitFor(() => expect(chats).toHaveLength(1));
+    await screen.findByText("这一章没有要补的。");
+    const first = chats[0].threadId;
+    fireEvent.change(box(), { target: { value: "我先记一句" } });
+
+    fireEvent.contextMenu(chapterRow("c2"));
+    fireEvent.click(wrapItem());
+    await waitFor(() => expect(box().value).toBe(SENTENCE));
+    expect(chatDraftOf(work.packageName, first)).toBe("我先记一句");
+    await send();
+    await waitFor(() => expect(chats).toHaveLength(2));
+    expect(chats[1].threadId).not.toBe(first);
+    expect(chats[1].focus).toEqual({ kind: "chapter", id: "c2" });
+  });
+
+  it("开着的是同一章的对话：就在那一条里接着备", async () => {
+    const { chats } = stubBackend();
+    open();
+    fireEvent.click(chapterButton("c2"));
+    fireEvent.change(box(), { target: { value: "先看看这一章" } });
+    await send();
+    await screen.findByText("这一章没有要补的。");
+    fireEvent.contextMenu(chapterRow("c2"));
+    fireEvent.click(wrapItem());
+    await waitFor(() => expect(box().value).toBe(SENTENCE));
+    await send();
+    await waitFor(() => expect(chats).toHaveLength(2));
+    expect(chats[1].threadId).toBe(chats[0].threadId);
+  });
+});
+

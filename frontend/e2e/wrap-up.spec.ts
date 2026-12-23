@@ -156,3 +156,46 @@ test("右键一章 → 输入框备好（技能、@ 这一章、一句话）不�
   }
   await expect.poll(() => touched(world), { timeout: 15_000 }).toBe(before);
 });
+
+test("停在第 1 章右键第 3 章（WRAPUP 修 1）：先切到第 3 章，发出去的焦点、清单里的「本章」都是它；开着的是第 1 章那条对话时另开一条，那一条框里的字还在", async ({ page, world }) => {
+  test.setTimeout(150_000);
+  mkdirSync(join(world.builtinSkills, SKILL), { recursive: true });
+  copyFileSync(resolve(REPO, "backend/builtin_skills", SKILL, "SKILL.md"), join(world.builtinSkills, SKILL, "SKILL.md"));
+  await page.goto("/");
+  await railItem(page, "正文").click();
+  await tree(page).getByText("入司", { exact: true }).click();
+  await expect(composer(page)).toBeVisible();
+
+  // —— 先在第 1 章说一句：开着的就是一条第 1 章的对话 ——
+  const firstAsk = page.waitForRequest((request) => request.url().endsWith("/api/agent/chat") && request.method() === "POST");
+  await composer(page).fill("这一章先这样。");
+  await page.getByRole("button", { name: "发送" }).click();
+  const first = await firstAsk;
+  await expect(sidebar(page).getByText("提好了。").first()).toBeVisible({ timeout: 45_000 });
+  await composer(page).fill("我先记一句");
+  await composer(page).blur();
+
+  // —— 右键第 3 章收尾：正文切过去，另开一条新对话备好 ——
+  await rightClickChapter(page, "青绫纸");
+  await menu(page).getByRole("menuitem", { name: "让 AI 收尾这一章" }).click();
+  const current = tree(page).locator('[data-tree-row="c3"] [data-chapter-row] > button[aria-expanded]');
+  await expect(current).toHaveCount(1);
+  await expect(composer(page)).toHaveValue(SENTENCE);
+  await expect(skillChip(page)).toBeVisible({ timeout: 15_000 });
+
+  const wrapAsk = page.waitForRequest((request) => request.url().endsWith("/api/agent/chat") && request.method() === "POST");
+  await page.getByRole("button", { name: "发送" }).click();
+  const sent = await wrapAsk;
+  expect(JSON.parse(sent.headers()["x-agent-focus"])).toEqual({ kind: "chapter", id: "c3" });
+  expect(sent.headers()["x-agent-thread-id"]).not.toBe(first.headers()["x-agent-thread-id"]);
+  const body = JSON.parse(sent.postData() ?? "{}") as { forwardedProps: { contextText: string; forcedSkillIds: string[] } };
+  expect(body.forwardedProps.forcedSkillIds).toEqual([SKILL]);
+  // 清单里「本章」那一段是第 3 章的正文。
+  expect(body.forwardedProps.contextText).toContain("雨落到第三更才停");
+  await expect(sidebar(page).getByText("提好了。").first()).toBeVisible({ timeout: 45_000 });
+
+  // —— 第 1 章那条对话框里的字还在 ——
+  const stored = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith("navelstar:chatDrafts:")).map(([, value]) => value));
+  expect(stored.join("\n")).toContain("我先记一句");
+});
+

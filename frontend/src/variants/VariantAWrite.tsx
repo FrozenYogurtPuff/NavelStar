@@ -1083,6 +1083,8 @@ function StructureTree({
    * chapter row to draw.
    */
   const currentChapterId = chapter?.id ?? null;
+  const currentChapterIdRef = useRef(currentChapterId);
+  currentChapterIdRef.current = currentChapterId;
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   // ~~`newBeatTitle` / `beatAddable`~~ 搬进了 `AddRowField`：「＋ 添加章」要同一套（2026-09-14）。10-04 章那一半拆走了
@@ -1137,8 +1139,14 @@ function StructureTree({
     同章那一行（`ChapterNameField`）。拦、写、撤销都在 `useStructureEdits`（大纲页卷头同一份）。
   */
   const edits = useStructureEdits();
-  /** 章那一行右键「让 AI 收尾这一章」（单子 WRAPUP，`agent/useWrapUpChapter.ts`）。 */
-  const wrapUp = useWrapUpChapter();
+  /**
+   * 章那一行右键「让 AI 收尾这一章」（单子 WRAPUP，`agent/useWrapUpChapter.ts`）：先切到那一章，走点章树那一行同一条路（`rowActs.select`），正开着就不切
+   * （点当前那一章是收 / 开节拍）。`rowActsRef` 在下面才声明，这里只在点下去那一刻读。
+   */
+  const wrapUpOpen = useCallback((id: string) => {
+    if (id !== currentChapterIdRef.current) rowActsRef.current.select(id);
+  }, []);
+  const wrapUp = useWrapUpChapter(wrapUpOpen);
   const volumeMenu = useRowMenu();
   const [volumeMenuId, setVolumeMenuId] = useState<string | null>(null);
   // 章那一行右键（CHAPTERSTATE）：改状态那张菜单，`chapterMenuIds` 是这一次要改的那几章（多选着、右键的那一章勾着时是勾着的全部）。
@@ -2998,6 +3006,8 @@ function CollabTab({
     running: boolean;
     roundCount: number;
     firstQuestion: string | null;
+    /** 第一轮钉在哪一章（`onConversationState`；整本书、没有轮是 `null`）。「让 AI 收尾这一章」判是不是别的章的对话。 */
+    firstChapterId?: string | null;
     /** 这一份是哪一条报的（`onConversationState`）；还没报过是 `null`。 */
     threadId: string | null;
     /** 对话停用着（告示挂着的那三种）。目录那句空状态的话听它（CONTROL 2026-09-17）。 */
@@ -3035,6 +3045,7 @@ function CollabTab({
       running: boolean;
       roundCount: number;
       firstQuestion: string | null;
+      firstChapterId?: string | null;
       disabled: boolean;
     }) => {
       setConversation(state);
@@ -3549,27 +3560,59 @@ function CollabTab({
   const expandCollab = useExpandCollab();
   const wrapUpSession = useRef(session);
   wrapUpSession.current = session;
+  const conversationRef = useRef(conversation);
+  conversationRef.current = conversation;
+  /** 转去新对话标签接的那一号（标签页里）：这一份不再接它，等新开的那一份。 */
+  const wrapUpRedirected = useRef<number | null>(null);
   useEffect(() => {
-    if (wrapUp === null || !instance.front || !takeWrapUp(wrapUp.id)) return;
+    if (wrapUp === null || !instance.front || wrapUpRedirected.current === wrapUp.id) return;
     const live = wrapUpSession.current;
     const work = live.bookWork;
     const chapter = work.chapters.find((one) => one.id === wrapUp.chapterId);
-    if (chapter === undefined || wrapUpBlocked(chapter.text) !== null) return;
+    if (chapter === undefined || wrapUpBlocked(chapter.text) !== null) {
+      takeWrapUp(wrapUp.id);
+      return;
+    }
+    /*
+      开着的是一条**别的章的对话**（说过话、第一轮钉在另一章或整本书上；WRAPUP 修 1，CONTROL 12-23）：这一句不进它，另开一条新对话备在那里——~~接在开着的那一条后面~~
+      会把这一章的收尾记在别的章那条对话里。框里原来那一格（作者没发的字）原样留在那一条里，不挪（同点「＋ 新对话」只差这一处：那一下是作者要把那句话另开一条发）。
+      还没说过话的新对话、停在目录上（发了也是新开一条）、同一章的对话：就在这一格里备。
+    */
+    const held = conversationRef.current;
+    const otherChapter =
+      pinnedThreadId !== null && held.threadId === pinnedThreadId && held.roundCount > 0 && (held.firstChapterId ?? null) !== chapter.id && view.kind === "live";
+    if (otherChapter && collabTabs !== null) {
+      // 标签页里：开一个新对话标签、切过去，那一份挂上、是看得见的那一份时接这一号。
+      wrapUpRedirected.current = wrapUp.id;
+      collabTabs.openNew("draft");
+      return;
+    }
+    if (!takeWrapUp(wrapUp.id)) return;
+    let slot = draftSlot;
+    if (otherChapter) {
+      session.pinThread(null);
+      session.setDraftThread({ threadId: newThreadId(focusRef.current) });
+      setView({ kind: "live" });
+      land("top");
+      slot = NEW_CHAT_SLOT;
+    }
     const entry = cardContext(work, { kind: "chapter", id: chapter.id });
     if (entry === null) return;
     const added = !live.contextAdditions.some((one) => one.id === entry.id);
     if (added) live.addContextEntry(entry);
     const book = work.packageName;
     const link = { kind: "chapter" as const, targetId: chapter.id, label: modelChapterLabel(work, chapter.id), entry, added };
-    setChatDraftEntry(book, draftSlot, wrapUpAsk(chatDraftEntryOf(book, draftSlot), link));
+    setChatDraftEntry(book, slot, wrapUpAsk(chatDraftEntryOf(book, slot), link));
     expandCollab();
-    requestComposerFocus(`${book}\u0000${draftSlot}`);
+    requestComposerFocus(`${book}\u0000${slot}`);
     // 不随这个 effect 的清理作废：接下来那一下 `takeWrapUp` 就让 `wrapUp` 变回 `null`、清理当拍就跑。这一格卸了，设 state 也只是空操作。
     void fetchSkills().then((result) => {
       if (!result.ok) return;
       const skill = result.list.skills.find((one) => one.id === WRAP_UP_SKILL_ID && one.enabled && one.error === null);
       if (skill !== undefined) setForcedSkills((current) => withForcedSkill(current, { id: skill.id, name: skill.name }));
     });
+    // `session` 只用它的 `pinThread` / `setDraftThread`（身份稳）；别的走 ref。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wrapUp, instance.front, draftSlot, expandCollab]);
   /*
     ~~正在回答时按不下去~~（标签页里）：「＋ 新对话」开在一个新标签里（`collabTabs.openNew`），这一份正在回答的那一条不动（不同对话同时回答，单子 order-dual-run）。

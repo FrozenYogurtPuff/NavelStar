@@ -75,7 +75,7 @@ import { classifyRunFailure, UNKNOWN_FAILURE_PREFIX, UNKNOWN_FAILURE_REMEDY, typ
 import { markRoundRunning } from "./roundRunning";
 import { FailureDetail } from "./FailureDetail";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
-import type { AgentFocus } from "./focus";
+import { focusChapterId, type AgentFocus } from "./focus";
 import { directionMarks, quoteHome, sentQuote, type QuoteTarget, type RoundQuote } from "./quote";
 import {
   buildRounds,
@@ -269,6 +269,8 @@ export type CollabThreadProps = {
     running: boolean;
     roundCount: number;
     firstQuestion: string | null;
+    /** 第一轮钉在哪一章（整本书、还没有轮是 `null`）：「让 AI 收尾这一章」判这一条是不是别的章的对话（`VariantAWrite` 的 `CollabTab`，WRAPUP 修 1）。 */
+    firstChapterId?: string | null;
     /**
      * 对话此刻停用着（没配模型、这本书那个没启用、协作历史读不动——告示挂着的那三种）。目录那句空状态的话听它：停用时
      * 下面没有输入框，不能再说「在下面写下想问的」（CONTROL 2026-09-17）。
@@ -1516,6 +1518,7 @@ function PinnedThread({
   roundCountRef.current = roundCount;
   // 第一句：协作那一格的抬头上写它（B8-3，D60；同原型 D 的 `ThreadHeader`）。
   const firstQuestion = rounds[0]?.question ?? null;
+  const firstChapterId = focusChapterId(rounds[0]?.focus ?? null);
   const disabling = failure?.disablesChat === true ? failure : null;
   // 探测的两种「模型的事」都停这一格：没配（`not_configured`）和配了但这本书那个
   // 本机没启用（`unavailable`）。两者的 message 不同，停用的动作相同。
@@ -1525,8 +1528,8 @@ function PinnedThread({
   // 停用着没有：目录那句空状态的话跟着换（CONTROL 2026-09-17，见 `onConversationState`）。
   const disabled = disabledMessage !== null;
   useEffect(() => {
-    onConversationState?.({ threadId, running, roundCount, firstQuestion, disabled });
-  }, [threadId, running, roundCount, firstQuestion, disabled, onConversationState]);
+    onConversationState?.({ threadId, running, roundCount, firstQuestion, firstChapterId, disabled });
+  }, [threadId, running, roundCount, firstQuestion, firstChapterId, disabled, onConversationState]);
 
   /**
    * 往上抛「刚发生了一件事」。见 `onCollabActivity`。

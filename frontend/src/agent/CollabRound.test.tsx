@@ -1359,12 +1359,37 @@ describe("回复 · 正文与兜底是两件事", () => {
     expect(document.querySelector("[data-reply-silent]")).toBeNull();
   });
 
-  it("一句正文都没有、只有工具时，给一句兜底，不是一片空白", () => {
+  it("一句正文都没有、只读了几样（一条没提）时，给一句兜底「没有说明」，不说「只提了改动」，也不是一片空白", () => {
     renderRound(makeRound([call(READ_CHAPTER)]));
 
     const silent = document.querySelector("[data-reply-silent]");
     expect(silent, "那一轮没有正文，屏幕上却什么都不说").not.toBeNull();
-    expect(silent?.textContent ?? "").toContain("只提了改动");
+    expect(silent?.textContent).toBe("这一轮没有说明。");
+  });
+
+  it("一句正文都没有、真记下了提议：说「只提了改动」", () => {
+    renderRound(makeRound([call(READ_CHAPTER), call(PROPOSAL)]));
+
+    expect(document.querySelector("[data-reply-silent]")?.textContent).toBe("这一轮只提了改动，没有说明。");
+  });
+
+  it("失败了、一条没提（读完就断了线，WRAPUP 修 1）：不说兜底那一句，只留底下「请求失败」那一块", () => {
+    const failure = { kind: "other", message: "Server disconnected without sending a response", remedy: null, detail: null } as unknown as ChatFailure;
+    renderRound(makeRound([call(READ_CHAPTER)]), { failure });
+
+    expect(document.querySelector("[data-reply-silent]")).toBeNull();
+    expect(document.querySelector("[data-round-failure]")).not.toBeNull();
+    // 读回来的失败那一轮（`failed`，这一次的 `failure` 不在了）也一样不说。
+    cleanup();
+    renderRound(makeRound([call(READ_CHAPTER)], { failed: true }));
+    expect(document.querySelector("[data-reply-silent]")).toBeNull();
+  });
+
+  it("失败了、但已经记下了提议：照旧说「只提了改动」（那几条是真的，卡在上面）", () => {
+    const failure = { kind: "other", message: "断了", remedy: null, detail: null } as unknown as ChatFailure;
+    renderRound(makeRound([call(PROPOSAL)]), { failure });
+
+    expect(document.querySelector("[data-reply-silent]")?.textContent).toBe("这一轮只提了改动，没有说明。");
   });
 
   it("只有一个空正文段时，照样给那句兜底", () => {
@@ -1380,7 +1405,7 @@ describe("回复 · 正文与兜底是两件事", () => {
 
     const silent = document.querySelector("[data-reply-silent]");
     expect(silent, "那一段正文是空的，屏幕上却什么都不说").not.toBeNull();
-    expect(silent?.textContent ?? "").toContain("只提了改动");
+    expect(silent?.textContent).toBe("这一轮没有说明。");
   });
 
   it("「读不出来」那一档不套用兜底 —— 那是另一件事，它自己有话说", () => {

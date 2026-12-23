@@ -1273,6 +1273,8 @@ function Reply({
   */
   const persona: RoundPersona | null = round.persona ?? null;
   const personaShown = view === "persona" && showsPersonaText(persona);
+  /** 这一轮真记下了提议没有（底下那句兜底看它）。 */
+  const proposedAny = round.segments.some((segment) => segment.kind === "tool" && segment.tool.proposedItemId !== null);
   const personaNote = personaFallbackNote(persona);
   const segmentsSay = round.segments.some((segment) => segment.kind === "text" && segment.text.trim() !== "");
   const originalBlock = persona !== null && !personaShown && !segmentsSay ? personaOriginalText(persona) : "";
@@ -1342,18 +1344,24 @@ function Reply({
           <Markdown text={originalBlock} />
         </div>
       )}
+      {/*
+        一句人话都没有的那一轮底下那一句兜底（WRAPUP 修 1，CONTROL 12-23 第二次试跑）：**真记下了提议**（有一段带 `proposedItemId`）才说「只提了改动」；
+        只读了几样、一条都没提，说「没有说明」——~~有工具段就说「只提了改动」~~：读完就断了线的那一轮一条改动都没有，底下又是「请求失败」，两句打架。
+        失败了（这一次的 `failure`、读回来的 `failed`）又没提议：什么都不说，只留底下那块「请求失败」。
+      */}
       {!personaShown &&
         originalBlock === "" &&
         !round.answerUnavailable &&
         round.segments.some((segment) => segment.kind === "tool") &&
         !round.segments.some(
           (segment) => segment.kind === "text" && segment.text.trim() !== "",
-        ) && (
+        ) &&
+        (proposedAny || (failure === null && round.failed !== true)) && (
           <p
             data-reply-silent=""
             className="mt-1 rounded-lg bg-(color:--c-f7f4ef) px-2 py-1.5 text-[13px] leading-5 text-(color:--c-8b8177)"
           >
-            这一轮只提了改动，没有说明。
+            {proposedAny ? "这一轮只提了改动，没有说明。" : "这一轮没有说明。"}
           </p>
         )}
       {round.segments.map((segment, index) =>
