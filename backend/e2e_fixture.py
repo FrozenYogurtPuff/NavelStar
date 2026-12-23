@@ -1381,6 +1381,10 @@ def _decide_model() -> Any:
             return
         # 「把「青绫纸」这一章删掉」「把「入司」改名叫「入夜」」「把节拍「未拆的信」删掉」：照样书的名字认 id，提一条删章 / 改章名 / 删节拍
         # （采纳搬到后端第 1 批的 e2e：AI 删章 / 删节拍、名单内外混着一起采纳，单子 order-fe-adopt-b1）。一句里可以有几处，按先后各提一条。
+        # 收尾那一句要带着技能「本章收尾」来（右键那一项选中的）：没带上就不提，浏览器里看得见这一句（wrap-up.spec.ts）。
+        if "帮我收尾这一章" in said and "【技能：本章收尾】" not in ((latest.instructions or "") if latest is not None else ""):
+            yield "没带上技能「本章收尾」。"
+            return
         sample_calls = _sample_calls(said)
         if sample_calls:
             yield "好，照你的话提。"
@@ -1512,6 +1516,31 @@ def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
             found.append((match.start(), "propose_plan_node", {
                 "action": "set_title", "id": nodes[match.group(1)], "title": match.group(2), "rationale": "照作者的话改计划节点标题",
             }))
+    # 「让 AI 收尾这一章」（单子 WRAPUP）：右键那一项备好的那一句（`frontend/src/agent/wrapUp.ts` 的 `wrapUpSentence`）。照技能「本章收尾」那四样
+    # 各提一条：章纲、设定卡在这一章那一刻的描述、该新建的卡、计划节点对应到这一章——wrap-up.spec.ts 逐条应用、逐条撤回。只认样书第 3 章「青绫纸」。
+    for match in re.finditer(r"@(?:第\d+章 )?(\S+) 写完了，帮我收尾这一章", said):
+        if match.group(1) != "青绫纸":
+            continue
+        at = match.start()
+        found.append((at, "propose_outline", {
+            "scope": "chapter", "id": chapters["青绫纸"], "outline": "雨夜收到青绫纸封的私信；南市起火，沈砚先报火班。",
+            "rationale": "第 1 段「雨落到第三更才停」到末段「可火光已经亮了」：章纲空着，照正文回填。",
+        }))
+        found.append((at + 1, "propose_card", {
+            "action": "set_description", "id": concepts["沈砚"], "at": "t3",
+            "description": "巡夜司夜巡，认得北衙内库的青绫纸。",
+            "rationale": "第 2 段「三年前他在北衙抄档时摸过同样的一批」：这一刻起认得青绫纸。",
+        }))
+        found.append((at + 2, "propose_card", {
+            "action": "add", "id": None, "at": None, "title": "伍长", "card_type": "人物",
+            "description": "巡夜司值夜的伍长，按旧例报火。", "exists_from": "t3", "exists_until": None,
+            "rationale": "第 3 段「值夜的伍长把灯笼又举高了一寸」：有台词、推动报火，后面还用得着。",
+        }))
+        found.append((at + 3, "propose_text_ref", {
+            "action": "add", "node_id": nodes["南市放火"], "ref_id": None, "from_chapter_id": chapters["青绫纸"], "from_beat_id": None,
+            "to_chapter_id": chapters["青绫纸"], "to_beat_id": None, "time_point_id": None,
+            "rationale": "第 3 段「南市方向有火光」：这一章写到了南市起火。",
+        }))
     for match in re.finditer(r"新添故事线「([^」]+)」", said):
         found.append((match.start(), "propose_story_line", {
             "action": "add", "id": None, "title": match.group(1), "color": "#d9822b", "after_id": None,
