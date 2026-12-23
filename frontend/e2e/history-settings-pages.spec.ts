@@ -390,7 +390,7 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
   // 「在 AI 工具里连接」（MCP 第一步 1b）紧跟「模型」，书架上的框里也有（连接钥匙、地址跟着这台电脑）。
   // 「关于」（EXP-BATCH46 第 2 条）排最后，书架上的框里也有（版本号跟着程序走）。
   // 「快捷键」（FINDWRITE 第 6 节）书架上的框里也有，按 `SETTINGS_CATEGORIES` 的先后排在「智能体人设」后面。
-  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "技能", "智能体人设", "快捷键", "开发者", "关于"]);
+  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "用量", "技能", "智能体人设", "快捷键", "开发者", "关于"]);
   await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
 

@@ -251,8 +251,10 @@ describe("world page: existence range", () => {
     expect(row).toContainElement(screen.getByLabelText("设定标题"));
     expect(row?.className).toContain("flex");
 
+    // 半幅的是登场 / 退场那一格外面那一列（上头还有靠右的「此卡历史」，12-23），那一格在里面占满。
     const range = screen.getByLabelText("登场时间").closest(".rounded-xl");
-    expect(range?.className).toContain("w-1/2");
+    expect(range?.parentElement?.className).toContain("w-1/2");
+    expect(range?.parentElement).toContainElement(screen.getByRole("button", { name: "此卡历史" }));
   });
 
   it("offers 结束 rather than 初始 when picking the exit", () => {

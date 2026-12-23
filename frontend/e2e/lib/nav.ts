@@ -68,10 +68,19 @@ export function railLabelOf(old: string): RailPage {
   }
 }
 
-/** 「更多」里的一项（原来作品菜单「···」里那几项：历史版本… / 作品包… / 导入 .txt / 导出整书 / 数据迁移…）。 */
+/** 「更多」里的一项（原来作品菜单「···」里那几项：历史版本… / 作品包… / 导入 .txt / 导出整书… / 数据迁移…）。 */
 export async function openMore(page: Page, item: string | RegExp): Promise<void> {
   await railItem(page, "更多").click();
   await page.locator("[data-rail-more-menu]").getByRole("button", { name: item }).click();
+}
+
+/**
+ * 导出整书，照缺省那一种（TXT、整本、一个文件）：「更多」→「导出整书…」→ 小框里「导出」（EXPORTUSE，12-23 起先开小框；~~点了就下载~~）。
+ * 等下载、等「没有导出：……」由调用的那一处等。
+ */
+export async function exportManuscript(page: Page): Promise<void> {
+  await openMore(page, "导出整书…");
+  await page.getByRole("dialog", { name: "导出整书" }).getByRole("button", { name: "导出", exact: true }).click();
 }
 
 /** 「设置」（原来作品菜单里的「项目设置」）：~~开同一个设置框~~ 换到设置页（作者 11-15「设置也做成全局页面吧」）。 */
