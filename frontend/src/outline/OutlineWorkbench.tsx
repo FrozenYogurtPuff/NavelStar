@@ -2419,8 +2419,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         之后，360 宽里线名会被挤成截断。折行只在真放不下时发生，宽的时候还是一行。
       */
       /*
-        ~~放不下时折到下一行（`@max-[520px]/outline:flex-wrap`）~~：一折，齿轮那一块就掉到单独一行（通读清单 12-22 第 18 条，`shots/33-plan.png`）。现在不折：线名（`min-w-0 truncate`）
-        先截，别的都不缩；窄的时候「＋ 在末尾添节点」只露「＋」（字留给读屏），给线名多让一截。
+        ~~放不下时折到下一行（`@max-[520px]/outline:flex-wrap`）~~：一折，齿轮那一块就掉到单独一行（通读清单 12-22 第 18 条，`shots/33-plan.png`）。现在不折：窄过 520 时「＋ 在末尾添节点」只露「＋」（字留给读屏），窄过 420 时
+        「N 个节点」不画，都给线名让地方；还放不下（线名很长）才截线名（`min-w-0 truncate`，悬停看全）。
       */
       <header className={`group/line flex items-center gap-2 ${grouped ? "mb-1.5 border-b border-(color:--c-e7dfd5) pb-2" : "mb-3 pb-1"}`}>
         {grouped ? (
@@ -2474,7 +2474,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         >
           {lineTemplateWords(line.fields)}
         </button>
-        <span className="shrink-0 pt-1 text-[12px] tabular-nums text-(color:--c-8d8277)">{countOf(line.id)} 个节点</span>
+        {/* 窄过 420 时让位给线名（左栏那一行本来就写着几个节点）：~~线名先截~~，四个字的线名在 360 里就剩两个字（12-23 整门槛 narrow-plan-views 红出来的）。 */}
+        <span className="shrink-0 pt-1 text-[12px] tabular-nums text-(color:--c-8d8277) @max-[420px]/outline:hidden">{countOf(line.id)} 个节点</span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"

@@ -63,20 +63,20 @@ test("没选过卡：落在此刻已经登场的第一张，不落在还没登�
   await expect(titleField(page)).toHaveValue(first.title);
 });
 
-test("「此卡历史」和标题那一行对齐，不贴着时间轨那块框", async ({ page }) => {
+test("「此卡历史」在登场 / 退场那一格上面靠右，不贴着时间轨那块框，也不占标题的宽", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "设定卡");
   const history = page.locator("[data-card-history]").first();
   await expect(history).toBeVisible();
   const box = (await history.boundingBox())!;
-  const row = (await page.locator("[data-existence-row]").first().evaluate((one) => {
-    const rect = one.parentElement!.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom };
-  }))!;
+  const range = (await page.locator("[data-existence-row]").first().boundingBox())!;
   const title = (await titleField(page).boundingBox())!;
-  // 在标题那一行里，而且和标题本身在同一高度上（不在上面那块框底下）。
-  expect(box.y).toBeGreaterThanOrEqual(row.top - 0.5);
-  expect(box.y + box.height).toBeLessThanOrEqual(row.bottom + 0.5);
-  expect(box.y + box.height / 2).toBeGreaterThan(title.y);
-  expect(box.y + box.height / 2).toBeLessThan(title.y + title.height + 4);
+  const rail = (await page.locator("[data-world-main] [data-scrolls-x]").first().boundingBox())!;
+  // 紧挨着登场 / 退场那一格的上边、右边对齐。
+  expect(range.y - (box.y + box.height)).toBeGreaterThanOrEqual(0);
+  expect(range.y - (box.y + box.height)).toBeLessThan(14);
+  expect(Math.abs(box.x + box.width - (range.x + range.width))).toBeLessThan(2);
+  // 离上面时间轨那块框有一截（原来贴着它的下边）；和标题各占各的，不挤它（关系卡「沈砚 → 程录事」要在一行里，`relation-value-inline.spec.ts`）。
+  expect(box.y - (rail.y + rail.height)).toBeGreaterThan(12);
+  expect(box.x).toBeGreaterThan(title.x + title.width);
 });

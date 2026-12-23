@@ -631,26 +631,27 @@ export function TensedEditor({
         <div className="group/head flex min-w-0 flex-1 items-start gap-2">
           <div className="min-w-0 flex-1">{heading}</div>
           <LockToggle target={{ kind: "card", id }} reveal="group-hover/head:opacity-60" className="mt-1" />
-          {/*
-            这张卡在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆这张卡的历史，从那里「只拿回这一版」。
-            摆在标题这一行、贴着这一行的底（同右边登场 / 退场那一格 `items-end`，读起来挨着标题本身）（通读清单 12-22 之后的小项，单子 UIPOLISH 7）。
-            ~~上面那块时间轨的框底下另起一行、靠右（`-mt-1 mb-2 flex justify-end`）~~：贴着那块框的下边，像是那块框的一部分。
-          */}
-          <button
-            type="button"
-            data-card-history={id}
-            onClick={() => requestItemHistory(kind, id)}
-            className="mb-1 shrink-0 self-end whitespace-nowrap text-[12px] leading-5 text-(color:--c-8b5716) underline-offset-2 hover:underline"
-          >
-            {CARD_HISTORY}
-          </button>
         </div>
 
         {/* On stage before what it says: the range decides whether there is
             anything to read at all. */}
+        <div className="flex w-1/2 shrink-0 flex-col gap-1.5 @max-[639px]:w-full">
+        {/*
+          这张卡在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆这张卡的历史，从那里「只拿回这一版」。
+          摆在登场 / 退场那一格上面、靠右，和左边标题上头那一行小签一样高。~~标题那一行里（UIPOLISH 7）~~：占了标题的宽，关系卡「沈砚 → 程录事」被挤成两行
+          （12-23 整门槛 `relation-value-inline` 红出来的）。~~上面那块时间轨的框底下另起一行（`-mt-1 mb-2`）~~：贴着那块框的下边，像是那块框的一部分。
+        */}
+        <button
+          type="button"
+          data-card-history={id}
+          onClick={() => requestItemHistory(kind, id)}
+          className="self-end whitespace-nowrap text-[12px] leading-5 text-(color:--c-8b5716) underline-offset-2 hover:underline"
+        >
+          {CARD_HISTORY}
+        </button>
         <div
           data-existence-row=""
-          className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-(color:--c-e0d6c9) bg-(color:--c-faf7f1) px-4 py-3 @max-[639px]:w-full"
+          className="flex w-full flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-(color:--c-e0d6c9) bg-(color:--c-faf7f1) px-4 py-3"
         >
           <span className="flex items-center gap-2.5 whitespace-nowrap">
             <span className="text-[13px] text-(color:--c-8d8277)">登场时间</span>
@@ -708,6 +709,7 @@ export function TensedEditor({
               </span>
             </LiveHit>
           )}
+        </div>
         </div>
       </div>
 
