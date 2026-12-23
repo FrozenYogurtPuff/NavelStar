@@ -363,6 +363,73 @@ def test_switching_to_another_book_backs_up_the_one_left_without_waiting(app: Fa
     assert app.state.backups.watched() == [str((works / "夜航船.navelstar").resolve())]
 
 
+def _two_books(works: Path, tmp_path: Path) -> tuple[FastAPI, TestClient, Path, Path]:
+    """乙开着、后台看过一眼、备过；甲在作品文件夹里，这个进程还没看过它。"""
+    a, b = works / "甲.navelstar", works / "乙.navelstar"
+    seed_package(a)
+    seed_package(b)
+    app = create_app(b)
+    client = TestClient(app)
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    _point_at(client, folder)
+    _look(app)
+    return app, client, a, folder
+
+
+def test_a_book_changed_outside_the_write_guard_right_after_opening_is_backed_up_when_left(works: Path, tmp_path: Path,
+                                                                                           dial: Clock) -> None:
+    """判据（SWITCHPOINT）：刚切到甲、后台那一眼还没看过它，甲被不走守卫的路改了（同采纳、MCP），马上切回乙：下一眼甲就备上。
+    切书不再经过守卫（不打点、不记今日起点），换下来的那本靠 `Watcher.leave` 进名单；~~靠切书那一笔的 `touch`~~。
+    变异点：拿掉 `select_package_route` 里那一句 `leave`——甲从没进名单，一直不备、关程序也不补。"""
+    from backend.manuscript import save_chapter_text
+
+    app, client, a, folder = _two_books(works, tmp_path)
+    _ok(client.post("/packages/select", json={"name": "甲.navelstar"}))
+    save_chapter_text(str(a), "c4", "刚打开就改的一句。")
+    _ok(client.post("/packages/select", json={"name": "乙.navelstar"}))
+    dial.now = T0 + 30
+    _look(app)
+    assert _zips(folder, "甲") == {f"甲-{TODAY}.zip": T0 + 30}
+    assert _backed_text(folder, tmp_path, "甲") == "刚打开就改的一句。"
+    _look(app)  # 备到了：换下来的那本不再看着
+    assert app.state.backups.watched() == [str((works / "乙.navelstar").resolve())]
+
+
+def test_leaving_a_book_that_matches_its_latest_backup_adds_no_backup(works: Path, tmp_path: Path, dial: Clock) -> None:
+    """判据（SWITCHPOINT）：甲备过、之后没改过，切过去再切走：不多出一份备份，名单里最后没有甲。
+    变异点：`leave` 让 `_look` 不比内容就备（`leaving` 时不管指纹）。"""
+    app, client, _a, folder = _two_books(works, tmp_path)
+    _ok(client.post("/packages/select", json={"name": "甲.navelstar"}))
+    dial.now = T0 + 30
+    _look(app)
+    before = {path.name: path.stat().st_mtime_ns for path in (folder / "甲").iterdir()}
+    assert list(before) == [f"甲-{TODAY}.zip"]
+    _ok(client.post("/packages/select", json={"name": "乙.navelstar"}))
+    dial.now = T0 + 90
+    _look(app)
+    _look(app)
+    assert {path.name: path.stat().st_mtime_ns for path in (folder / "甲").iterdir()} == before
+    assert app.state.backups.watched() == [str((works / "乙.navelstar").resolve())]
+
+
+def test_leaving_a_book_that_is_gone_from_disk_still_switches(works: Path, tmp_path: Path, dial: Clock) -> None:
+    """判据（SWITCHPOINT）：开着的甲在盘上没了（作者在访达里删掉），切到乙照样 200；后台那一眼把甲从名单拿掉、不报错。
+    变异点：`leave` 那一句出错挡住切书（书没了照样要能切到别的书）。"""
+    import shutil
+
+    app, client, a, folder = _two_books(works, tmp_path)
+    _ok(client.post("/packages/select", json={"name": "甲.navelstar"}))
+    shutil.rmtree(a)
+    response = client.post("/packages/select", json={"name": "乙.navelstar"})
+    assert response.status_code == 200, response.text
+    assert app.state.default_package == works / "乙.navelstar"
+    dial.now = T0 + 30
+    _look(app)
+    assert app.state.backups.watched() == [str((works / "乙.navelstar").resolve())]
+    assert not (folder / "甲").exists()
+
+
 def test_opening_a_book_whose_last_words_were_never_backed_up_backs_them_up_at_once(book: Path, tmp_path: Path, dial: Clock) -> None:
     """判据 ⑤（进程内的那一半）：上一次没备到就断了（这一次进程里没看过、没关程序那一下）：下一次打开书，第一眼就补，不等 10 分钟。"""
     folder = tmp_path / "backup"

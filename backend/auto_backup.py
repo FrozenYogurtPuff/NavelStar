@@ -646,6 +646,18 @@ class Watcher:
             watch.changed_at = clock()
             watch.leaving = key != self._current and self._current is not None and watch.leaving
 
+    def leave(self, package: str | Path) -> None:
+        """换书那一下（`POST /packages/select`，SWITCHPOINT）：换下来的那本放进名单、标 `leaving`，下一眼照「换书补一份」那条办；不动 `changed_at`。
+
+        ~~靠切书那一笔经过 `history_write_guard` 时 `touch` 它~~：切书不改书，不打点、不记今日起点（SWITCHPOINT 第 1 节），那一下 `touch` 也就没了。
+        光靠 `_follow` 不够：刚切到这本、后台那一眼还没看过它，它就不在名单里；这时经采纳、MCP 这类不走守卫的路改了它、又马上切走，
+        `_follow` 只把它自己记着的上一本标 `leaving`，这本一直没人看、关程序那一下也不补，要等下次打开才备（探针在 `worker-out/switchpoint/probe/`）。
+        内容和最新那份备份一样：`_look` 什么都不出、把它从名单拿掉。书在盘上没了：`_look` 的 `fingerprint` 抛 `PackageError`，同样拿掉。
+        切走 30 秒内又切回来：`_follow` 把 `leaving` 清掉，照开着的书看。"""
+        key = _key(package)
+        with self._lock:
+            self._watches.setdefault(key, _Watch(Path(key))).leaving = True
+
     def watched(self) -> list[str]:
         with self._lock:
             return sorted(self._watches)

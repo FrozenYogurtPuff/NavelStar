@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 from pathlib import Path
@@ -307,7 +308,7 @@ def register(app: FastAPI) -> None:
         return {"cancelled": True}
 
     @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
-    @takes_history_point
+    @skips_history_point  # 新建一本书（SWITCHPOINT）：建的是另一本，开着的那一本一个字不动，~~替它打「当天第一次改动前」的点、记今日起点、算一笔写入~~（打开示例书、切书同）
     def create_package_route(body: PackageNameBody) -> dict[str, str] | JSONResponse:
         name = validate_package_name(body.name)
         root = works_root().expanduser().resolve()
@@ -329,7 +330,7 @@ def register(app: FastAPI) -> None:
         return {"name": candidate.name}
 
     @app.post("/packages/sample", response_model=None, responses={200: {"model": SamplePackageResponse}})
-    @takes_history_point
+    @skips_history_point  # 打开示例书（SWITCHPOINT）：在作品文件夹里造另一本，开着的那一本一个字不动，不替它打点、记今日起点、算写入（同新建）
     def open_sample_package_route() -> dict[str, Any]:
         """书架上「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）：作品文件夹里造一本《巡夜录》、回它的名字，前端接着 `POST /packages/select`。
         已经有同名的回那一本、不覆盖；作品文件夹不在同上一条回 409 `works_root_missing`。见 `backend/sample_book.py`。"""
@@ -402,7 +403,7 @@ def register(app: FastAPI) -> None:
         return {"packages": packages, "current": current, "details": details}
 
     @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
-    @takes_history_point
+    @skips_history_point  # 切书（SWITCHPOINT）：换的是开着哪一本，两本都一个字不写。~~替换下来的那本打点、记今日起点（切回来显示「今日 0」）~~；那一下 `backups.touch` 换成下面的 `leave`
     def select_package_route(body: PackageNameBody) -> dict[str, Any]:
         name = validate_package_name(body.name, require_suffix=True)
         root = works_root().expanduser().resolve()
@@ -412,9 +413,19 @@ def register(app: FastAPI) -> None:
         package_db_path(candidate)
         generation = app.state.package_generation + 1
         save_last_package(name, generation)
+        previous = app.state.default_package
         app.state.default_package = candidate
         app.state.package_generation = generation
         app.state.events.publish("package", generation=generation)
+        # 换下来的那本：告诉自动备份它要走了（`auto_backup.Watcher.leave`），有没备到的下一眼就补，刚打开、后台还没看过它的也不漏。
+        # 放在换书之后（换之前那一本取自上面）；同一本、之前没开书不调。这一句出错不挡切书（书在盘上没了也要能切到别的书）。
+        backups = getattr(app.state, "backups", None)
+        if backups is not None and previous is not None:
+            try:
+                if Path(previous).expanduser().resolve() != candidate:
+                    backups.leave(previous)
+            except (OSError, RuntimeError, ValueError) as exc:
+                logging.getLogger(__name__).warning("backup leave skipped reason=%s", type(exc).__name__)
         return {"name": name, "generation": generation}
 
     @app.post("/packages/import", response_model=None, responses={200: {"model": PackageImported}})
