@@ -277,4 +277,18 @@ describe("大纲页 ⌘Z · 只撤最近那一步", () => {
     expect(lineTitle("l1")).toBe(lineBefore);
     expect(nodeTitle(node.id)).toBe(nodeBefore);
   });
+
+  it("焦点停在大纲那一行上（不在打字的框里）按 ⌘Z：只撤一步，不是大纲和底下那一行各撤一下", async () => {
+    open("plan");
+    const node = firstRoot();
+    const [nodeBefore, lineBefore] = [node.title, lineTitle("l1")!];
+    await editNode(`${nodeBefore}（新）`);
+    await renameLine(`${lineBefore}（新）`);
+    const row = document.querySelector<HTMLElement>(`[data-outline-row="${node.id}"]`)!;
+    row.focus();
+    undoKey(row);
+    await settle();
+    expect(lineTitle("l1")).toBe(lineBefore);
+    expect(nodeTitle(node.id), "一下撤了两步：节点标题也回去了").toBe(`${nodeBefore}（新）`);
+  });
 });
