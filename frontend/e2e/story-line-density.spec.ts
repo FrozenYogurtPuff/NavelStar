@@ -10,7 +10,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 对应正文（一处跨好几章，章名都长）、一句摘要。量的是故事线那一格里**整个落在可见区里**的节点行有几行（`data-outline-row`，不量外框）。
  *
  * 同一份 spec 改前（41edfce）改后各跑一遍，数写进 `annotations` 和 `UIPOLISH_DENSITY_OUT` 指的文件；判据只要求「至少一行」（数是报告用的，不是门槛）。
- * 顺带核 CONTROL「答第 5 条」：标签一行里接着排——量每一个节点那一截标签各自落在第几行，记下「一枚一行」的节点有几个。
+ * 顺带核 CONTROL「答第 5 条」：标签一行里接着排——折到下一行的那一枚，上一行要真放不下它（`packFail` 是放得下却折了的枚数，要是 0）。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -102,21 +102,41 @@ test("1440×900、协作栏开着、三个勾全开：一屏整个看得见几�
       const box = row.getBoundingClientRect();
       return box.top >= frame.top - 0.5 && box.bottom <= frame.bottom + 0.5 && box.height > 0;
     }).length;
-    // 每个节点那一截标签（`data-outline-head` 里标题以外的那几枚）各在第几行：有两枚以上、却一枚占一行的算「一枚一行」。
-    let onePerLine = 0;
+    /*
+      标签是不是一行里接着排（CONTROL「答第 5 条」）：一枚折到下一行，只在它上一行那一截剩下的地方放不下它时才算对。每一对挨着、却不在同一行的
+      标签，量上一行还空着多宽（这一截靠右排：空着的那一段在那一行最左那一枚的左边，标题在那一行时从标题右边量起），放得下却折了的记一笔（`packFail`）。
+      `wrapped` 是折到标题下面那几行的标签一共多少枚，`multi` 是有两枚以上标签的节点。
+    */
     let multi = 0;
+    let wrapped = 0;
+    let packFail = 0;
     for (const head of document.querySelectorAll<HTMLElement>("[data-outline-head]")) {
-      const tags = [...head.children].slice(1).filter((one) => one.getBoundingClientRect().height > 0);
-      if (tags.length < 2) continue;
-      multi += 1;
-      const tops = new Set(tags.map((one) => Math.round(one.getBoundingClientRect().top)));
-      if (tops.size === tags.length) onePerLine += 1;
+      const [title, ...rest] = [...head.children] as HTMLElement[];
+      const tags = rest.filter((one) => one.getBoundingClientRect().height > 0);
+      if (tags.length >= 2) multi += 1;
+      const box = head.getBoundingClientRect();
+      const titleBox = title.getBoundingClientRect();
+      const gap = Number.parseFloat(getComputedStyle(head).columnGap) || 0;
+      const rowOf = (one: HTMLElement) => Math.round(one.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(one).marginTop));
+      for (let at = 0; at < tags.length; at += 1) {
+        const here = tags[at];
+        if (Math.round(here.getBoundingClientRect().top) > Math.round(titleBox.bottom) - 4) wrapped += 1;
+        if (at === 0) continue;
+        const prev = tags[at - 1];
+        if (rowOf(prev) === rowOf(here)) continue;
+        const sameRow = tags.filter((one) => rowOf(one) === rowOf(prev));
+        const leftmost = Math.min(...sameRow.map((one) => one.getBoundingClientRect().left));
+        const titleOnRow = Math.abs(rowOf(prev) - Math.round(titleBox.top)) < 6;
+        const free = leftmost - (titleOnRow ? titleBox.right : box.left) - gap;
+        if (here.getBoundingClientRect().width <= free - 0.5) packFail += 1;
+      }
     }
-    return { whole, total: rows.length, frameHeight: Math.round(frame.height), multi, onePerLine };
+    return { whole, total: rows.length, frameHeight: Math.round(frame.height), multi, wrapped, packFail };
   });
   test.info().annotations.push({ type: "density", description: JSON.stringify(measured) });
   if (process.env.UIPOLISH_DENSITY_OUT) await writeFile(process.env.UIPOLISH_DENSITY_OUT, `${JSON.stringify(measured)}\n`);
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: resolve(SHOTS, `density-${process.env.UIPOLISH_DENSITY_TAG ?? "now"}.png`) });
   expect(measured.whole).toBeGreaterThan(0);
+  expect(measured.packFail, "有标签放得下却折到了下一行").toBe(0);
 });
