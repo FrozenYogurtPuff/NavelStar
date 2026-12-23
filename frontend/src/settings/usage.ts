@@ -205,8 +205,12 @@ export function amountTotals(
   return [...sums.entries()].map(([currency, amount]) => ({ currency, amount }));
 }
 
+/** 金额一律两位小数（同常见软件）；不到 0.01 的写「<0.01」，不印成 0.00。 */
 export function formatAmount(amount: number, currency: string): string {
-  const text = amount.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: amount < 1 ? 4 : 2 });
+  const text =
+    amount > 0 && amount < 0.005
+      ? "<0.01"
+      : amount.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return currency === "" ? text : `${text} ${currency}`;
 }
 

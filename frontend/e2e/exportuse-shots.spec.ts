@@ -141,6 +141,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(row.getByRole("button", { name: "保存" })).toBeDisabled();
     }
     await expect(usage.locator("[data-usage-amount-total]")).toBeVisible();
+    await page.locator("[data-settings-page]").evaluate((element) => element.scrollTo(0, 0));
     await shoot(page, "usage-2-填了单价");
     await page.locator("[data-settings-page]").evaluate((element) => element.scrollTo(0, element.scrollHeight));
     await shoot(page, "usage-2b-填了单价-单价那一节");

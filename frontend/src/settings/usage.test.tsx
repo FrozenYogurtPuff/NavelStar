@@ -6,6 +6,7 @@ import {
   amountTotals,
   cellText,
   combineRows,
+  formatAmount,
   monthLabel,
   priceNumber,
   shiftMonth,
@@ -80,6 +81,14 @@ describe("用量 · 换算", () => {
     expect(cellText(partly, "inputTokens")).toEqual({ value: "1,234", note: null });
     expect(cellText(partly, "cacheReadTokens")).toEqual({ value: "5", note: "2 轮无数据" });
     expect(cellText(partly, "cacheWriteTokens")).toEqual({ value: "无数据", note: null });
+  });
+
+  it("金额两位小数；不到 0.01 写「<0.01」", () => {
+    expect(formatAmount(1.0956, "USD")).toBe("1.10 USD");
+    expect(formatAmount(0.1968, "CNY")).toBe("0.20 CNY");
+    expect(formatAmount(0.004, "USD")).toBe("<0.01 USD");
+    expect(formatAmount(0, "")).toBe("0.00");
+    expect(formatAmount(12345.678, "USD")).toBe("12,345.68 USD");
   });
 
   it("单价那一格：空是没填，认不出的存不了", () => {

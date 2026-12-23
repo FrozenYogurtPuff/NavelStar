@@ -328,8 +328,9 @@ function PriceRow({
   };
 
   return (
-    <div data-usage-price={model} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-(color:--c-eee5da) py-2 last:border-b-0">
-      <span className="w-[28%] min-w-0 truncate text-[13px] text-(color:--c-38332e)" title={model}>
+    <div data-usage-price={model} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-(color:--c-eee5da) py-2.5 last:border-b-0">
+      {/* 模型名单占一行：四格 + 货币 + 保存放在下一行，窄的时候不把「保存」挤到第三行。 */}
+      <span className="w-full min-w-0 truncate text-[13px] text-(color:--c-38332e)" title={model}>
         {model}
       </span>
       {USAGE_PRICE_FIELDS.map(([key, label]) => (
