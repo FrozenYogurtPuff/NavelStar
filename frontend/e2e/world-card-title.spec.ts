@@ -266,7 +266,8 @@ test("「N 字」悬停说怎么数：正文抬头、目录那一章", async ({ 
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const heading = page.getByRole("heading", { name: "青绫纸" });
-  const header = heading.locator("xpath=..").locator("span").filter({ hasText: /^\d+ 字$/ });
+  // 取最里面那一格：外面还有一层把它和「今日 +N」排在一起，今天没动过时两层的字一样（12-23）。
+  const header = heading.locator("xpath=..").locator("span").filter({ hasText: /^\d+ 字$/ }).last();
   await expect(header).toBeVisible();
   expect(await titleUnderPointer(page, header), "正文抬头那个字数").toBe(COUNT_RULE);
   const row = page.getByRole("complementary").first().getByRole("button", { name: /青绫纸/ }).first();

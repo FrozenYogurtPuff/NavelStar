@@ -66,7 +66,7 @@ test("侧栏章节行：章名那一格吃到的宽度，和字数右边那道�
           countWidth: box(count).width,
           titleWidth: box(title).width,
           titleFontSize: Number.parseFloat(
-            getComputedStyle(title.firstElementChild ?? title).fontSize,
+            getComputedStyle(title.querySelector("[data-chapter-name] > span") as HTMLElement).fontSize,
           ),
           // 字数右沿 → ↗ × 那一摞的左沿。作者：「缩小字数数字与功能按钮之间的gap」。
           countToButtons: box(buttons).left - box(count).right,
@@ -397,7 +397,8 @@ test("章名被截断时，那一行右边没有剩下的空间", async ({ page 
     const button = line.querySelector("button") as HTMLElement;
     const kids = [...button.children] as HTMLElement[];
     const titleCell = kids.find((k) => k.className.includes("flex-1")) as HTMLElement;
-    const inner = titleCell.firstElementChild as HTMLElement;
+    // 出省略号的是名字那几个字自己那一格；~~`titleCell.firstElementChild`~~ 从 12-23 起是名字和章节状态记号的外框，它自己不截断。
+    const inner = titleCell.querySelector("[data-chapter-name] > span") as HTMLElement;
     const count = kids[kids.length - 1];
     const lineBox = line.getBoundingClientRect();
     const style = getComputedStyle(line);
