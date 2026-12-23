@@ -15,6 +15,7 @@
 - **界面文案用常见软件的说法**（作者 11-11：「你现在文案写得不像正常程序说话」）：按钮、标题、说明、来源标签、报错、读屏标签都照常见软件写——「编辑」「保存」「恢复默认」「取消」「未识别」「自动调低」「自定义」「默认值」「保存失败：{原因}」；**不用口语**——「改」「存」「用回默认」「撞过」「认不得」「你填的」「按内置的表」这一类。作者自己给的原句（比如「这条对话已经很长了，建议 压缩 或 新对话」）照原样用。新写的屏幕字交活前自己按这一条过一遍，报告里列出新加的字。
 
 - **长跑的东西（整门槛、全量 e2e、刀）放进独立的进程会话**（setsid / perl `POSIX::setsid`，输出落盘），别挂在 claude 进程底下：11-22 晚会话退出两次，挂在底下的门槛、playwright 全被一起杀掉、结果不作数。会话重开后先看 gate.queue / pgrep / 输出文件，别重复起。（CONTROL 11-22）
+- **打 e2e 的刀，先不打刀跑一遍、要绿；红了要看红在哪一行。** 12-23 CHAPTERSTATE K30：那条 e2e 本来就红（末句在屏幕外、点空了），打上刀照样红在打字那一句，离要查的「全书替换以后」还差二十多行，报成了「咬住」。只数「有测试红」不够，刀的摘要里写上红的那一行和 Expected / Received。
 - **超时从拿到锁那一刻算，排号等锁的时间不算进去**：包在整门槛外面的超时要么只套拿锁之后那一段，要么把前面的号算足（排在别人一两份门槛后面给 8 小时）。11-23 be 的 EXP45-FE 门槛套了 3 小时、排锁就等了 2.5 小时，跑到 e2e 一半被自己的超时掐掉，ruff / mypy / pytest / vitest 全过了也不作数。（CONTROL 11-24）
 - **写请求都要带 `X-NavelStar-Write`**（12-09 WRITEHEADER 合入 8c2e2d1 起）：后端对经过页面钥匙的 POST / PUT / PATCH / DELETE 不带这个头一律 403 `write_header`。前端走 `api/writes.ts` 的 `attempt` 自动带；新写的、不经 `attempt` 自己 `fetch` 的写请求要带 `api/writeHeader.ts` 的 `WRITE_HEADERS`，并在 `writeHeader.test.ts` 补一条断言（枚举测试只管后端，前端漏了 vitest 不会自己红）。e2e 里 node 直接发写请求走 `e2e/lib/world.ts` 的包装；别把这个头加进 `playwright.config.ts` 的 `extraHTTPHeaders`（那样 e2e 就验不到前端真带了）。
 - **e2e 跑的是开跑前从当前源码打包好的页面，不是开发服务器**（12-23 GATEFAST 合入 f8e2a7e 起）：不用自己先打包。查问题要开发版用 `NAVELSTAR_E2E_DEV=1`（门槛会去掉它）。打包时写死的变量登记进 `frontend/e2e/lib/web.ts` 的 `WEB_BUILDS`，用例里设 `process.env.VITE_*` 不管用。报错里的 `assets/index-….js:行:列` 用 `node frontend/scripts/e2e-map-stack.mjs` 换回源码位置。细节在 `frontend/e2e/README.md`「页面」。（CONTROL 12-23）
