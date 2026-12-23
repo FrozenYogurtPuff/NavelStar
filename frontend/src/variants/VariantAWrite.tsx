@@ -228,13 +228,15 @@ import {
   type LivePreviewSide,
 } from "./liveShadowUi";
 import { useShownDiffView } from "./DiffViewPicker";
-import { CollabPaneSlot, useAnsweredElsewhere, useCollabInstance, useNoteCollabRunning, useRevealItem } from "./CollabDock";
+import { CollabPaneSlot, useAnsweredElsewhere, useCollabInstance, useExpandCollab, useNoteCollabRunning, useRevealItem } from "./CollabDock";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { collabTarget, locateTab, threadLabel } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
-import { moveChatDraft, NEW_CHAT_SLOT } from "../agent/chatDrafts";
+import { chatDraftEntryOf, moveChatDraft, NEW_CHAT_SLOT, setChatDraftEntry } from "../agent/chatDrafts";
+import { requestComposerFocus, takeWrapUp, useWrapUpRequest, WRAP_UP_SKILL_ID, wrapUpAsk, wrapUpBlocked } from "../agent/wrapUp";
+import { fetchSkills } from "../api/skills";
 import type { ProposalGrouping, RenderProposedItem } from "../agent/CollabRound";
 import type { PickDirection } from "../agent/directions";
 import { fetchOpenThread, putOpenThread, sameOpenThread, type OpenThread } from "../api/openThread";
@@ -3503,6 +3505,37 @@ function CollabTab({
     新对话发出第一句就钉上（`pinThreadIfUnpinned`），发的那一下框已经清了，换到它自己那一格时那一格是空的。
   */
   const draftSlot = pinnedThreadId ?? NEW_CHAT_SLOT;
+  /*
+    「让 AI 收尾这一章」（单子 WRAPUP，`agent/wrapUp.ts`）：章树上点了，**看得见的那一份**协作格（`instance.front`；没挂标签页那一层就是唯一那一份）把输入框备好——
+    这一章 @ 进框里、进上下文清单（同框里 @ 一章那一路：`cardContext`，这一下加进来的才标 `added`）、一句现成的话接在框里原来的字后面（不冲掉）、选中技能「本章收尾」、
+    收起着就展开、光标落进框里停在末尾。**不发**：等作者点发送，先加几句也行。技能读不到、关着、认不出就不选（话照旧备好，后端照常跑），不让这一轮被 422 挡下。
+  */
+  const wrapUp = useWrapUpRequest();
+  const expandCollab = useExpandCollab();
+  const wrapUpSession = useRef(session);
+  wrapUpSession.current = session;
+  useEffect(() => {
+    if (wrapUp === null || !instance.front || !takeWrapUp(wrapUp.id)) return;
+    const live = wrapUpSession.current;
+    const work = live.bookWork;
+    const chapter = work.chapters.find((one) => one.id === wrapUp.chapterId);
+    if (chapter === undefined || wrapUpBlocked(chapter.text) !== null) return;
+    const entry = cardContext(work, { kind: "chapter", id: chapter.id });
+    if (entry === null) return;
+    const added = !live.contextAdditions.some((one) => one.id === entry.id);
+    if (added) live.addContextEntry(entry);
+    const book = work.packageName;
+    const link = { kind: "chapter" as const, targetId: chapter.id, label: modelChapterLabel(work, chapter.id), entry, added };
+    setChatDraftEntry(book, draftSlot, wrapUpAsk(chatDraftEntryOf(book, draftSlot), link));
+    expandCollab();
+    requestComposerFocus(`${book}\u0000${draftSlot}`);
+    // 不随这个 effect 的清理作废：接下来那一下 `takeWrapUp` 就让 `wrapUp` 变回 `null`、清理当拍就跑。这一格卸了，设 state 也只是空操作。
+    void fetchSkills().then((result) => {
+      if (!result.ok) return;
+      const skill = result.list.skills.find((one) => one.id === WRAP_UP_SKILL_ID && one.enabled && one.error === null);
+      if (skill !== undefined) setForcedSkills((current) => withForcedSkill(current, { id: skill.id, name: skill.name }));
+    });
+  }, [wrapUp, instance.front, draftSlot, expandCollab]);
   /*
     ~~正在回答时按不下去~~（标签页里）：「＋ 新对话」开在一个新标签里（`collabTabs.openNew`），这一份正在回答的那一条不动（不同对话同时回答，单子 order-dual-run）。
     没挂标签页那一层（单挂协作格的测试）「＋ 新对话」换的是这一格自己那一条，照旧挡。

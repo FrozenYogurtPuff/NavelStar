@@ -146,6 +146,8 @@ type Dock = {
   revealItem: (itemId: string) => void;
   /** 输入框那一截先藏起来（`useHideCollabComposer`）。 */
   hideComposer: (hidden: boolean) => void;
+  /** 收起成浮动按钮了就展开（别处替作者在框里备好了一句，`useExpandCollab`）。 */
+  expand: () => void;
 };
 
 /**
@@ -234,6 +236,15 @@ export function useHideCollabComposer(hidden: boolean) {
 export function useRevealItem(): (itemId: string) => void {
   return useDock().revealItem;
 }
+
+/**
+ * 协作栏收起成浮动按钮了就展开（「让 AI 收尾这一章」备好输入框那一下，`wrapUp.ts`：框藏着，作者看不见备好了什么）。外面没包 `CollabDock` 什么都不做。
+ */
+export function useExpandCollab(): () => void {
+  return useContext(DockContext)?.expand ?? noop;
+}
+
+function noop(): void {}
 
 /**
  * 这一份协作格把「正在回答 / 全自动在跑」报给外面那一层：看不见了、关掉了标签也接着挂着（作者 11-16 定（丙）），协作主页那一行照它写「正在回答」。外面没包 `CollabDock` 什么都不做。
@@ -483,6 +494,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
         if (key !== null) locateIn(hostFor(key).paneHost, itemId);
       },
       hideComposer: () => {},
+      expand: () => setCollapsed(false),
     }),
     [hostFor],
   );
@@ -630,6 +642,7 @@ function InstanceHost({
         locateIn(paneHost, itemId);
       },
       hideComposer: setComposerHidden,
+      expand: onExpand,
     }),
     [paneHost, onExpand],
   );

@@ -66,6 +66,7 @@ import { useExternalRoundLive } from "./externalLive";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { foldedVersions, latestHostIds, rootOf, versionVoices } from "./versionFamilies";
 import { chatDraftOf, setChatDraft, useChatDraftEntry, type ChatDraft } from "./chatDrafts";
+import { takeComposerFocus, useComposerFocusToken } from "./wrapUp";
 import { ChangeLine } from "./ChangeLine";
 import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
 import { railResultLine, roundOutcome } from "./collabOutcome";
@@ -3529,6 +3530,30 @@ function Composer({
     pendingCaret.current = null;
     node.setSelectionRange(at, at);
   }, [draft]);
+  /*
+    别处替作者在这一格里备好了一句（「让 AI 收尾这一章」，`wrapUp.ts`）：光标落进框里、停在末尾，作者接着打字或者直接发。接到一号拿掉一号，框重挂不再抢一次焦点。
+    协作栏刚从收起里展开那一拍框可能还藏着，下一帧再落一次。
+  */
+  const focusToken = useComposerFocusToken(slotKey);
+  useLayoutEffect(() => {
+    if (focusToken === 0) return;
+    takeComposerFocus(focusToken);
+    const land = () => {
+      const node = boxRef.current;
+      if (node === null) return;
+      const end = draftRef.current.text.length;
+      node.focus();
+      node.setSelectionRange(end, end);
+      lastCaret.current = end;
+      setCaret(end);
+    };
+    land();
+    if (typeof requestAnimationFrame !== "function") return;
+    const frame = requestAnimationFrame(() => {
+      if (boxRef.current !== null && document.activeElement !== boxRef.current) land();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusToken]);
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
    * 它。两处各写一份迟早会分家——按钮灰着、Enter 还能发，或者反过来。
