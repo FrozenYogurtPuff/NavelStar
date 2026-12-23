@@ -296,7 +296,7 @@ describe("启动", () => {
     // 标题下面那一行说明作者 2026-09-12 说「删除」——书架本身已经说明了点书就打开。标题照留。
     expect(screen.getByRole("heading", { name: HOME_TITLE })).toBeInTheDocument();
     expect(screen.queryByText("点一本就打开它。")).toBeNull();
-    expect(screen.queryByText("这个包比本程序新")).toBeNull();
+    expect(screen.queryByText("这本书是用更新的版本保存的，请先更新程序。")).toBeNull();
   });
 
   it("后端开着一部：直接进去，不经过主页，也不替它 select", async () => {

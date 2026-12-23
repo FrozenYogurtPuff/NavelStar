@@ -1174,11 +1174,11 @@ describe("面板 · 清单不许撒谎", () => {
   it("会话层有未落定改动时拒绝发出：留在 pending 并提示等它存好再应用", async () => {
     const sent = ready();
     mount({ c1: "开头甲乙丙结尾。" }, "idle", {
-      adoptAnswer: () => ({ sent: false, refusal: { why: "刚才的改动还没存进包里", wait: true } }),
+      adoptAnswer: () => ({ sent: false, refusal: { why: "刚才的改动还没有保存", wait: true } }),
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    expect(await screen.findByText("刚才的改动还没存进包里，等它存好再应用。")).toBeTruthy();
+    expect(await screen.findByText("刚才的改动还没有保存，等它存好再应用。")).toBeTruthy();
     expect(patches(sent)).toHaveLength(0);
     expect(screen.queryByText("已采纳")).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());

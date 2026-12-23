@@ -104,7 +104,7 @@ describe("SessionProvider · reading the work at startup", () => {
       </SessionProvider>,
     );
     await waitFor(() =>
-      expect(screen.getByText("这个包比本程序新")).toBeInTheDocument(),
+      expect(screen.getByText("这本书是用更新的版本保存的，请先更新程序。")).toBeInTheDocument(),
     );
     expect(
       screen.getByText(

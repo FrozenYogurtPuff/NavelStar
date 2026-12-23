@@ -234,7 +234,7 @@ test("同一本书开三页，第一页后来建了一章、在里面打的字�
   const release = holdWriteLock(world);
   try {
     await typeAtEnd(first, words);
-    await expect(first.getByRole("alert")).toContainText("正文「第7章 雨夜」还没存进包里");
+    await expect(first.getByRole("alert")).toContainText("正文「第7章 雨夜」还没有保存");
     await expect.poll(() => backedUp(first, words), { timeout: 10_000 }).toBe(true);
 
     // 停住后端再关第一页：第二页接过来，重读回不来。这时第二页关页那一下（`pagehide`，照规矩写一次留底）不能拿它手上空的那一份把留底盖掉。

@@ -797,7 +797,7 @@ describe("写入链 · 回调抛出去了", () => {
 
     expect(local.current).toEqual(["作者刚敲的"]);
     expect(restored).toEqual([]);
-    expect(failures.at(-1)).toContain("还没存进包里——你写的字还在");
+    expect(failures.at(-1)).toContain("还没有保存——你写的字还在");
     expect(status.at(-1)).toBe("error");
 
     // keep 的另一半：那一项还留在合并器里，retry() 把它重发一次。
@@ -831,7 +831,7 @@ describe("写入链 · 回调抛出去了", () => {
 
     // 那句话必须是真的：已经进包里了，不是「还没存进包里」。
     expect(failures.at(-1)).toContain("已经存进包里了");
-    expect(failures.at(-1)).not.toContain("还没存进包里");
+    expect(failures.at(-1)).not.toContain("还没有保存");
     expect(failures.at(-1)).toContain("程序说：confirm 炸了");
     expect(status.at(-1)).toBe("error");
   });
@@ -982,7 +982,7 @@ describe("写入链 · 失败那句话在一处组装", () => {
     expect(
       failureSentence(card, { kind: "unreachable", detail: "x" }, "rollback"),
     ).toBe(
-      "设定卡「青绫」的改动没能存进包里，刚才的改动已经还原。原因：无法连接本机服务。",
+      "设定卡「青绫」的改动没能保存，刚才的改动已经还原。原因：无法连接本机服务。",
     );
   });
 
@@ -994,7 +994,7 @@ describe("写入链 · 失败那句话在一处组装", () => {
         "keep",
       ),
     ).toBe(
-      "正文「第三章」还没存进包里——你写的字还在，没有丢。原因：无法连接本机服务。",
+      "正文「第三章」还没有保存——你写的字还在，没有丢。原因：无法连接本机服务。",
     );
   });
 

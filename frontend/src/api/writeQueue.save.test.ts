@@ -409,7 +409,7 @@ describe("R5：打字那一笔回「找不到」就扔掉，字交出去", () =>
     await flushTimers(WRITE_DELAY);
     expect(node.state.local).toBe("旧");
     expect(handed).toEqual([]);
-    expect(h.failures.at(-1)).toContain("的改动没能存进包里，刚才的改动已经还原。");
+    expect(h.failures.at(-1)).toContain("的改动没能保存，刚才的改动已经还原。");
   });
 });
 
@@ -484,7 +484,7 @@ describe("R6：打字那一笔写在的那个时间点不在了（回 TIME_POINT
     await flushTimers(WRITE_DELAY);
     expect(card.state.local).toBe("旧");
     expect(handed).toEqual([]);
-    expect(h.failures.at(-1)).toBe("设定卡「沈砚」的改动没能存进包里，刚才的改动已经还原。原因：要写的那个时间点已经不在书里了（可能刚被 AI 或在别处删掉）。");
+    expect(h.failures.at(-1)).toBe("设定卡「沈砚」的改动没能保存，刚才的改动已经还原。原因：要写的那个时间点已经不在书里了（可能刚被 AI 或在别处删掉）。");
   });
 
   it("写那一笔时本地也查不到那一刻叫什么：不编名字，说「那个时间点已经不在书里了」", () => {

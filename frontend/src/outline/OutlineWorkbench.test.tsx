@@ -426,7 +426,7 @@ describe("大纲 · 写失败", () => {
 
     expect(titles()).toEqual(ORIGINAL);
     expect(server.outline("l1")).toEqual(ORIGINAL);
-    expect(screen.getByText(/「当众揭穿」的新位置没能存进包里，刚才的改动已经还原/)).toBeInTheDocument();
+    expect(screen.getByText(/「当众揭穿」的新位置没能保存，刚才的改动已经还原/)).toBeInTheDocument();
   });
 });
 

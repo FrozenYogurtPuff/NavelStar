@@ -1153,7 +1153,7 @@ describe("挪失败：回滚", () => {
     expect(folderOf("nt1")).toBe("fa");
     await flushWrites();
     expect(folderOf("nt1")).toBeNull();
-    expect(session().writeError).toContain("新位置没能存进包里");
+    expect(session().writeError).toContain("新位置没能保存");
     expect(noteGroup(frame)).toContain("note:nt1");
   });
 });
