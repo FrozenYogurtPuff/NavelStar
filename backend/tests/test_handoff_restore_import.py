@@ -32,7 +32,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
-from backend import history
+from backend import daily_words, history
 from backend.app import create_app
 from backend.collab import running_rounds, set_ai_mode
 from backend.history import ensure_session_snapshot, list_versions
@@ -327,6 +327,8 @@ def test_a_book_this_program_cannot_open_is_refused_before_anything_moves(tmp_pa
     payload = _altered(_export_bytes(source), tmp_path, alter)
     # 当天第一次改动前那个点先打上（中间件对每一个 POST 都会打一次、和导入无关）：之后这本书里一个字节都不许动。
     ensure_session_snapshot(target)
+    # 今天写了多少字的起点同是「当天第一次改书之前」那一下记的（`daily_words.ensure_today`，CHAPTERSTATE 第 2 节）：一起先记掉。
+    daily_words.ensure_today(target)
     client = TestClient(create_app(target))
     assert client.get("/work").status_code == 200
     before, shelf = _bytes_of(target), sorted(path.name for path in tmp_path.iterdir())
