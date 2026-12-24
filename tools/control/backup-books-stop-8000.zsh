@@ -13,7 +13,8 @@ start_8000() {
   cd $R && nohup $PY -m uvicorn backend.app:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend --log-level info >> $R/.tmp/backend-8000-dev.log 2>&1 &
 }
 PID=$(/usr/sbin/lsof -nP -iTCP:8000 -sTCP:LISTEN -t 2>/dev/null | head -1)
-MAIN=$(/bin/ps -Ao pid,command | grep "[u]vicorn backend.app:app --host 127.0.0.1 --port 8000" | awk '{print $1}' | head -1)
+# 只认 python 进程（12-24）：~~命令行里有这串字就算~~——把「重起 8000」和这个脚本写在同一条命令里，会先撞上那条 zsh 自己、把它停掉。
+MAIN=$(/bin/ps -Ao pid,command | grep "[u]vicorn backend.app:app --host 127.0.0.1 --port 8000" | awk '$2 ~ /python/ {print $1}' | head -1)
 echo "8000 监听 pid=$PID  uvicorn 主进程=$MAIN"
 [ -n "$MAIN" ] && kill -TERM $MAIN
 for i in $(seq 1 40); do /usr/sbin/lsof -nP -iTCP:8000 -sTCP:LISTEN -t >/dev/null 2>&1 || break; /bin/sleep 0.25; done
