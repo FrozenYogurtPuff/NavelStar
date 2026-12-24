@@ -203,8 +203,16 @@ def test_reload_does_not_hang_on_an_open_events_stream(tmp_path: Path) -> None:
         with httpx.Client(base_url=base, timeout=12, trust_env=False) as client, client.stream("GET", "/events") as response:
             lines = response.iter_lines()
             _ready(lines)
-            time.sleep(1)  # 等重载器开始盯着（watchfiles 起步那一下）
-            (watched / "touch.py").write_text("X = 2\n", encoding="utf-8")
+            # 每秒改一次，直到重载器说看见了，再从那一刻量旧进程收不收得掉。~~睡 1 秒、只改一次、从改的那一刻算~~：机器忙时 macOS 的文件变动通知会晚
+            # 好几秒，甚至丢掉（CONTROL 12-24 只拿 watchfiles 量：旁边在猛写小文件时 16 次改动有 8 次等 40 秒都没到，外接盘、系统盘一样），重载器没去叫
+            # 旧进程退出，这里却报「旧进程没把推送流收掉」（SETPOINT 那一轮门槛红的就是这个）。
+            deadline = time.monotonic() + 60
+            count = 1
+            while "Reloading" not in log.read_text(encoding="utf-8", errors="replace"):
+                assert time.monotonic() < deadline, f"改了 {count - 1} 次盯着的文件，重载器 60 秒都没看见（不是推送流的事）：\n{_log_tail(log)}"
+                count += 1
+                (watched / "touch.py").write_text(f"X = {count}\n", encoding="utf-8")
+                time.sleep(1)
             started = time.monotonic()
             try:
                 _drained_by_the_server(lines)  # 旧进程收尾时把这条流收掉；收不掉的话只剩心跳（15 秒一次），读到 12 秒超时
