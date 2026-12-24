@@ -36,7 +36,7 @@ from ..response_models import (
     WorkRevisionResponse,
 )
 from ..storage import PackageError, load_work, read_revision
-from .common import TitleBase, _base_of, package_selector, takes_history_point
+from .common import TitleBase, _base_of, package_selector, skips_history_point, takes_history_point
 
 
 class AiModeBody(StrictRequest):
@@ -128,7 +128,7 @@ def register(app: FastAPI) -> None:
         }}
 
     @app.post("/update/seen", response_model=None, responses={200: {"model": UpdateSeenResponse}})
-    @takes_history_point
+    @skips_history_point  # 改设置不算改书（SETPOINT，作者 12-24）：记在运行文件夹（`mark_seen(app_data_dir())`），不碰书
     def post_update_seen() -> dict[str, Any]:
         from ..settings import app_data_dir
         from ..updater import mark_seen
