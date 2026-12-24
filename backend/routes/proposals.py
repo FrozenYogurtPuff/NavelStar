@@ -174,7 +174,7 @@ def register(app: FastAPI) -> None:
         return item
 
     @app.patch("/change-items/{item_id}/status", response_model=None, responses={200: {"model": ChangeItemView}})
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：改提议的结论只记账（`change_set.update_status`）；采纳、撤回写书走 `adopt.py`，那里自己先记点和今日起点（`adopt._session_point`）；前端只用它发「放弃」
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
@@ -223,7 +223,7 @@ def register(app: FastAPI) -> None:
 
     # 「舍弃全部」（作者 10-28 几版并行）：这一条那一家还待处理的几版一起拒，已采纳的不动；同 `PATCH …/status` 拒绝那一路，不看只读锁定。
     @app.post("/change-items/{item_id}/reject-versions", response_model=None, responses={200: {"model": RejectVersionsResponse}})
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：「舍弃全部」只把那几版记成已拒绝（`change_set.reject_versions`）
     def post_change_item_reject_versions(item_id: str, package: str | None = None) -> dict[str, Any]:
         from ..adopt import book_lock
         from ..change_set import reject_versions
@@ -459,7 +459,7 @@ def register(app: FastAPI) -> None:
 
     # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：作者就地改提议内容只改条目那一格、留原稿（`change_set.update_payload`）
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
@@ -484,7 +484,7 @@ def register(app: FastAPI) -> None:
 
     # 恢复 AI 原稿：payload 换回原稿、`editedByAuthor` 回 false、`originalPayload` 回 null；没改过照样 200、什么都不动。
     @app.post("/change-items/{item_id}/payload/reset", response_model=None, responses={200: {"model": ChangeItemView}})
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：换回原稿只改条目那一格（`change_set.reset_payload`）
     def post_change_item_payload_reset(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..adopt import book_lock
         from ..change_set import reset_payload

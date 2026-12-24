@@ -1194,7 +1194,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：作者改交接单只写协作库里那一行（`handoff_store.author_edit`）；`check_spot`、`target_text` 只读书
     def patch_agent_handoff(thread_id: str, handoff_id: str, body: HandoffPatchBody, package: str | None = None) -> Any:
         """作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填；「写在哪」没动的不核死段号）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
         带上现在那一份（`current`）。成了版本加一、`editedBy: author`，回新的那一份。"""
@@ -1233,7 +1233,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/discard", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：放弃交接单只改它的状态（`handoff_store.discard`）
     def discard_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者放弃这一张：待批准 → 放弃了，能撤回（`…/restore`，作者 10-28）；写好了没加入提议列表的内容照留（~~跟着清空~~）。不是待批准的：409，带上现在那一份。"""
         from .. import handoff_store
@@ -1252,7 +1252,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/restore", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：撤回放弃只改它的状态（`handoff_store.restore`）
     def restore_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者撤回放弃（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：放弃了 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）还在。
         不是放弃了的：409 `handoff_conflict`，带上现在那一份。只读锁定同放弃那一路：不拦（只是改这张交接单的状态，不碰作品、不调模型）。"""
@@ -1427,7 +1427,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}", response_model=None,
         responses={200: {"model": CollabDeleteResponse}},
     )
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：删整条对话连同它待处理的提议，都在协作库里（`collab.delete_thread`）
     def delete_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
         from ..adopt import book_lock
         selected = selected_package(package)
@@ -1445,7 +1445,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/rounds/{round_id}", response_model=None,
         responses={200: {"model": CollabDeleteResponse}},
     )
-    @takes_history_point
+    @skips_history_point  # 只动协作库、不碰书（COLLABPOINT，作者 12-24）：删一轮连同那一轮的提议，都在协作库里（`collab.delete_round`）
     def delete_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any]:
         from ..adopt import book_lock
         selected = selected_package(package)

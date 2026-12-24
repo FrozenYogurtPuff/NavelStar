@@ -159,8 +159,9 @@ def test_whole_threads_are_deleted_restored_archived_and_unarchived_by_talking(s
     listed = lambda: {one["threadId"] for one in client.get("/agent/threads").json()}
     managed = lambda status: {one["threadId"] for one in client.get("/agent/manage/threads", params={"status": status}).json()}
     assert client.delete(f"/agent/threads/{T}").json() == {"deletedRounds": 1, "deletedItems": 0}
-    # 删除（`DELETE /agent/threads/...`）照旧经过 `history_write_guard`（这一单之前就是），量的是下面管理那几下：先做一笔普通写入（当天那一份
-    # 快照有了），再删掉那一份——它们要是打了「当天第一次改动前」那个点，就量得出来（同 test_open_thread）。
+    # 量的是下面管理那几下（删除 `DELETE /agent/threads/...` 也不打点，COLLABPOINT 12-24，~~照旧经过 `history_write_guard`~~；
+    # 它自己由 test_collab_changes_are_not_a_write 管）：先做一笔普通写入（当天那一份快照有了），再删掉那一份——它们要是打了
+    # 「当天第一次改动前」那个点，就量得出来（同 test_open_thread）。
     assert client.patch("/work", json={"title": "巡夜录"}).status_code == 200
     with sqlite3.connect(seeded / "history" / "index.sqlite3") as conn:
         conn.execute("DELETE FROM version WHERE source='session'")
