@@ -206,9 +206,14 @@ def test_reload_does_not_hang_on_an_open_events_stream(tmp_path: Path) -> None:
             # 每秒改一次，直到重载器说看见了，再从那一刻量旧进程收不收得掉。~~睡 1 秒、只改一次、从改的那一刻算~~：机器忙时 macOS 的文件变动通知会晚
             # 好几秒，甚至丢掉（CONTROL 12-24 只拿 watchfiles 量：旁边在猛写小文件时 16 次改动有 8 次等 40 秒都没到，外接盘、系统盘一样），重载器没去叫
             # 旧进程退出，这里却报「旧进程没把推送流收掉」（SETPOINT 那一轮门槛红的就是这个）。
+            # 从连上之后数起：刚建 `touch.py` 那一下的通知也会晚到，连上之前就可能先重载过一次。
+            def reloads() -> int:
+                return log.read_text(encoding="utf-8", errors="replace").count("Reloading")
+
+            before = reloads()
             deadline = time.monotonic() + 60
             count = 1
-            while "Reloading" not in log.read_text(encoding="utf-8", errors="replace"):
+            while reloads() == before:
                 assert time.monotonic() < deadline, f"改了 {count - 1} 次盯着的文件，重载器 60 秒都没看见（不是推送流的事）：\n{_log_tail(log)}"
                 count += 1
                 (watched / "touch.py").write_text(f"X = {count}\n", encoding="utf-8")
