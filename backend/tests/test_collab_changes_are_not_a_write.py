@@ -225,20 +225,34 @@ def _sources(book: Book) -> list[str]:
     return [one["source"] for one in list_versions(book.path)]
 
 
+# 单子 order-be-collabpoint「要改的」那九条，照单子抄（不从 `CALLS` 推：~~只核 `CALLS` 里那几条~~，`CALLS` 少一条照样绿）。
+NINE = (
+    "PATCH /agent/threads/{thread_id}/handoffs/{handoff_id}",
+    "POST /agent/threads/{thread_id}/handoffs/{handoff_id}/discard",
+    "POST /agent/threads/{thread_id}/handoffs/{handoff_id}/restore",
+    "DELETE /agent/threads/{thread_id}",
+    "DELETE /agent/threads/{thread_id}/rounds/{round_id}",
+    "PATCH /change-items/{item_id}/status",
+    "POST /change-items/{item_id}/reject-versions",
+    "PATCH /change-items/{item_id}/payload",
+    "POST /change-items/{item_id}/payload/reset",
+)
+
+
 def test_the_nine_are_the_ones_in_the_order() -> None:
-    """九条一条不差（单子 order-be-collabpoint「要改的」）：少调一条、多调一条，判据一就不是在量那九条。"""
+    """九条一条不差：下面每一条判据调的就是单子那九条（少调一条、多调一条都红），而且路由表里这九条都标着不打点。"""
     from fastapi.routing import APIRoute
 
     from backend.routes.common import history_point_of
 
-    skipping = {
-        f"{method} {route.path}"
+    assert sorted(CALLS) == sorted(NINE)
+    marks = {
+        f"{method} {route.path}": history_point_of(route)
         for route in create_app().routes
         if isinstance(route, APIRoute) and route.endpoint.__module__ in {"backend.routes.collab", "backend.routes.proposals"}
         for method in route.methods or set()
-        if f"{method} {route.path}" in CALLS and history_point_of(route) is False
     }
-    assert sorted(skipping) == sorted(CALLS)
+    assert {name: marks.get(name) for name in NINE} == dict.fromkeys(NINE, False)
 
 
 # —— 判据 1：今天没写过字，九条各调一次：不打点、不记今日起点 ——
