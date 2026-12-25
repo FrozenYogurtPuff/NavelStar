@@ -223,13 +223,20 @@ test("写了又删回原样不显示「今日 0」；出现、消失、跨过 0 
   await scrollToTop(page);
   expect(await countEdges(page), "「今日」出现").toEqual(still);
   await shootHeader(page, "2-默认宽-有今日.png");
+  // 等后端记下起点、刷新一次：页面手上有了今天的起点，下面删回去才真是「净增 0」（`todayWordsLabel(0)` 那一支）。~~打完就删~~：页面还没问回起点时删回原样，
+  // 全书字数等于问的那一刻，页面当今天还没动笔、本来就不画，0 那一支走不到（刀 K1b 打上「今日 0」照样绿）。
+  await expect.poll(async () => (await chapterText(world, "c3")).endsWith("夜深")).toBe(true);
+  await expect.poll(async () => (await today(world)).baseline).not.toBeNull();
+  await page.reload();
+  await openChapter(page, "青绫纸");
+  await expect(badge(page)).toHaveText("今日 +2", { timeout: 15_000 });
+  expect(await countEdges(page), "刷新以后").toEqual(still);
 
   // 删回原样：正文和打开时一样，净增 0，整格不画。
   await clickAfter(page, "可火光已经亮了。夜深");
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");
   await expect.poll(async () => (await chapterText(world, "c3")).endsWith("可火光已经亮了。")).toBe(true);
-  await expect.poll(async () => (await today(world)).baseline).not.toBeNull();
   const back = await today(world);
   expect(back.total - (back.baseline ?? 0)).toBe(0);
   await expect(badge(page)).toHaveCount(0);
