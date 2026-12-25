@@ -2881,6 +2881,14 @@ function composerPlaceholder(surface: Surface, focus: ContextFocusChip | null): 
 const RECORD_CHECKED = new WeakSet<object>();
 /** 开书以后问过后端「上次开着哪条」的那几层标签页（同 `RECORD_CHECKED`，按那一层的 `collab` 认）。 */
 const OPEN_ASKED = new WeakSet<object>();
+/**
+ * 这一层标签页上一次写出去的「开着哪条」（`PUT /agent/open-thread`，按那一层的 `collab` 认，同 `RECORD_CHECKED`）。**整层共用一份**（NOWRITE 返工 1，CONTROL 12-25）：
+ * ~~每份协作格各记各的~~——每个协作标签一份协作格、看不见就卸，点到才挂；照标签记录开的书 `fromRecord` 整场都是真，后挂上的那一份也把自己那一处记成「写过了」，
+ * 点到另一个协作标签、换到另一组那一次切换就不写，后端记着的还是原来那一条（「后切换的那一个算」）。开书那一下由看得见的那一份照记录种下（`OPEN_SEEDED`）。
+ */
+const WRITTEN_OPEN = new WeakMap<object, OpenThread>();
+/** 开书时照标签记录种过 `WRITTEN_OPEN` 的那几层（只种一次：之后挂上的那几份不种）。 */
+const OPEN_SEEDED = new WeakSet<object>();
 /** 目录上一次滚到哪儿记在协作标签页记忆里的那一格（`CollabTab` 的 `directoryMemory`）。 */
 const DIRECTORY_KEY = "collab:directory";
 
@@ -3155,8 +3163,17 @@ function CollabTab({
   const awaitingTab = useRef<OpenThread | null>(null);
   const ownTabRef = useRef(ownTab);
   ownTabRef.current = ownTab;
-  /** 上一次写出去的是哪一处：同一处不重写（读回来那一份落下去以后算写过了）。 */
-  const writtenOpen = useRef<OpenThread | null>(null);
+  /**
+   * 上一次写出去的是哪一处：同一处不重写（读回来那一份落下去以后算写过了）。挂着标签页那一层整层共用一份（`WRITTEN_OPEN`），没挂标签页（单挂协作格）就这一份自己记。
+   */
+  const ownWritten = useRef<OpenThread | null>(null);
+  const writtenOpen = {
+    get: (): OpenThread | null => (collabAll === null ? ownWritten.current : (WRITTEN_OPEN.get(collabAll) ?? null)),
+    set: (value: OpenThread) => {
+      if (collabAll === null) ownWritten.current = value;
+      else WRITTEN_OPEN.set(collabAll, value);
+    },
+  };
   useEffect(() => {
     /*
       这本书在这台电脑上有标签记录（第二期）：开着哪条记在协作标签上（`thread:<id>` / `home:` / `draft:`），读回来那一刻就摆好了（下面「标签 → 这一格」），
@@ -3167,12 +3184,19 @@ function CollabTab({
         照记录摆回来的那一处就是上次写出去的那一处（NOWRITE，作者 12-25）：算写过了，摆好以后不再写一遍——~~`writtenOpen` 空着~~，每刷新一次就发一笔
         `PUT /agent/open-thread`、写回同一处。刷新不是切换；之后作者真切了（或者记着的那一条没了、回到主页）照旧写。
       */
+      // 只在开书那一下、由看得见的那一份种（`OPEN_SEEDED`）：之后点到才挂上的那几份不种，它们和共用那一份不一样就是一次切换，照写。
+      // 每一份都先等落到记录里那一处（`awaitingTab`）再比：挂上那一拍这一格还是初值「目录」，下一拍才钉上记着的那一条——~~不等~~，那一拍先写一笔「目录」、钉上再写一笔。
       const recorded = ownTabRef.current === null ? null : collabTarget(ownTabRef.current);
       if (recorded !== null) {
-        writtenOpen.current =
+        const target: OpenThread =
           recorded.kind === "thread"
             ? { kind: "thread", threadId: recorded.threadId }
             : { kind: recorded.kind === "home" ? "list" : "new", threadId: null };
+        awaitingTab.current = target;
+        if (instance.front && collabAll !== null && !OPEN_SEEDED.has(collabAll)) {
+          OPEN_SEEDED.add(collabAll);
+          writtenOpen.set(target);
+        }
       }
       setRestoredOpen(true);
       if (!recordCheck) return;
@@ -3233,7 +3257,7 @@ function CollabTab({
             tabs.toDraft();
           } else setView({ kind: "live" });
         }
-        writtenOpen.current = saved;
+        writtenOpen.set(saved);
       }
       setRestoredOpen(true);
     });
@@ -3252,13 +3276,12 @@ function CollabTab({
     const waiting = awaitingTab.current;
     if (waiting !== null) {
       if (!sameOpenThread(waiting, openNow)) return;
+      // 落到了：再和上一次写出去的那一处比（开书时种下的、读回来的那一份就是它，不写；后挂上的那一份比出来不一样，是一次切换，写）。
       awaitingTab.current = null;
-      writtenOpen.current = openNow;
-      return;
     }
-    const held = writtenOpen.current;
+    const held = writtenOpen.get();
     if (held !== null && sameOpenThread(held, openNow)) return;
-    writtenOpen.current = openNow;
+    writtenOpen.set(openNow);
     void putOpenThread(openNow);
     // `openNow` 每次渲染是一份新对象：比的是它那两格。
     // eslint-disable-next-line react-hooks/exhaustive-deps
