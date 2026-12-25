@@ -16,6 +16,8 @@ from backend.storage import sample_seed, seed_package
 RUNTIME_RESPONSE_SHAPE_CHECKS = 0
 RUNTIME_AUDITED_ROUTES: set[str] = set()
 RUNTIME_TYPED_ROUTES: set[str] = set()
+# 标着打点（`takes_history_point`）的写接口里，整轮见过它回 2xx、真改了书的内容的那几条（`history_point_routes_change_the_book`，NOWRITE）。
+RUNTIME_BOOK_WRITING_ROUTES: set[str] = set()
 CURRENT_SESSION: pytest.Session | None = None
 _SETTINGS_GUARD_PATH: Path | None = None
 _SETTINGS_GUARD_SHA256: str | None = None
@@ -279,6 +281,95 @@ def runtime_response_shape_guard() -> Generator[None, None, None]:
     print(f"runtime response shape checks: {RUNTIME_RESPONSE_SHAPE_CHECKS}")
 
 
+# 书的内容（NOWRITE，作者 12-25「没动书的操作一律不打点」）：作品库里除锁（`content_lock`）、库版本（`schema_migration`）以外的表，
+# 去掉 `revision` 和 `*_at` 那几列——只动了这几样的写请求不算改书。
+_NOT_BOOK_CONTENT_TABLES = frozenset({"content_lock", "schema_migration"})
+
+
+def book_content_digest(package: Path) -> str | None:
+    """这本书此刻的内容（见上）摘成一串；没有这本书回 `None`。
+
+    读的是拷到临时目录的那一份（`work.sqlite3` 连同 `-wal`）：直接在书里开 WAL 库会建、删 `-shm` / `-wal`，书的文件夹修改时间跟着变，
+    「被拒的写什么都不改」那几条（`test_harden_1103`、`test_write_header`）比的就是它。"""
+    import shutil
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+
+    db = package / "work.sqlite3"
+    if not db.is_file():
+        return None
+    digest = hashlib.sha256()
+    with tempfile.TemporaryDirectory(prefix="book-digest-") as scratch:
+        copy = Path(scratch) / "work.sqlite3"
+        shutil.copyfile(db, copy)
+        wal = db.with_name(db.name + "-wal")
+        if wal.is_file():
+            shutil.copyfile(wal, copy.with_name(copy.name + "-wal"))
+        with closing(sqlite3.connect(copy, timeout=10)) as conn:
+            names = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+            for name in names:
+                if name in _NOT_BOOK_CONTENT_TABLES or name.startswith("sqlite_"):
+                    continue
+                columns = [row[1] for row in conn.execute(f'PRAGMA table_info("{name}")')
+                           if row[1] != "revision" and not str(row[1]).endswith("_at")]
+                if not columns:
+                    continue
+                listed = ", ".join(f'"{column}"' for column in columns)
+                digest.update(f"{name}\0".encode())
+                for row in conn.execute(f'SELECT {listed} FROM "{name}" ORDER BY {listed}'):
+                    digest.update(repr(row).encode())
+    return digest.hexdigest()
+
+
+@pytest.fixture(autouse=True)
+def history_point_routes_change_the_book() -> Generator[None, None, None]:
+    """标着打点的写接口真改书（NOWRITE 判据 5，防再犯）：每一次经 `TestClient` 打到这种路由、回 2xx 的，比一下前后书的内容（`book_content_digest`），
+    改了就把这条路由记进 `RUNTIME_BOOK_WRITING_ROUTES`。整轮跑完由「打点闸」查：标着打点的每一条都得至少有一次真改了书——没有就是不改书却打点
+    （该标 `skips_history_point`），或者还没有一条测试让它真改一次书（补一条）。"""
+    from urllib.parse import parse_qs, urlsplit
+
+    from fastapi.routing import APIRoute
+    from starlette.testclient import TestClient
+
+    from backend.routes.common import history_point_of
+
+    original = TestClient.request
+
+    def request(self: Any, method: str, url: Any, *args: Any, **kwargs: Any) -> Any:
+        verb = str(method).upper()
+        if verb not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return original(self, method, url, *args, **kwargs)
+        parts = urlsplit(str(url))
+        route = next((one for one in getattr(self.app, "routes", []) if isinstance(one, APIRoute)
+                      and verb in (one.methods or set()) and one.path_regex.fullmatch(parts.path)), None)
+        if route is None or history_point_of(route) is not True:
+            return original(self, method, url, *args, **kwargs)
+        query = {**parse_qs(parts.query), **{key: [str(value)] for key, value in (kwargs.get("params") or {}).items()}}
+        chosen = next(iter(query.get("package") or []), None) or getattr(self.app.state, "default_package", None)
+        package = Path(str(chosen)).expanduser().resolve() if chosen else None
+        before = book_content_digest(package) if package is not None else None
+        response = original(self, method, url, *args, **kwargs)
+        if package is not None and 200 <= response.status_code < 300 and book_content_digest(package) != before:
+            RUNTIME_BOOK_WRITING_ROUTES.add(f"{verb} {route.path}")
+        return response
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(TestClient, "request", request)
+        yield
+
+
+def history_point_routes() -> list[str]:
+    """路由表里标着打点的全部写接口（`METHOD /path`）。"""
+    from fastapi.routing import APIRoute
+
+    from backend.app import create_app
+    from backend.routes.common import history_point_of
+
+    return sorted(f"{method} {route.path}" for route in create_app().routes if isinstance(route, APIRoute)
+                  and history_point_of(route) is True for method in sorted((route.methods or set()) & {"POST", "PUT", "PATCH", "DELETE"}))
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node: Any, error: Any) -> None:
     """并行跑（pytest-xdist，`-n auto`）时，主进程收下每个 worker 那一份「有哪些带类型的路由、审计过哪些、本轮筛没筛」。
@@ -291,6 +382,7 @@ def pytest_testnodedown(node: Any, error: Any) -> None:
     output = getattr(node, "workeroutput", None) or {}
     RUNTIME_TYPED_ROUTES.update(output.get("runtime_typed_routes", []))
     RUNTIME_AUDITED_ROUTES.update(output.get("runtime_audited_routes", []))
+    RUNTIME_BOOK_WRITING_ROUTES.update(output.get("runtime_book_writing_routes", []))
     state = output.get("coverage_gate_state")
     if state is None:
         WORKER_COVERAGE_GATE_STATES.append((False, f"{node.gateway.id} 中途退出，没交回它那一份"))
@@ -304,6 +396,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         # 并行跑时的 worker：两份集合交给主进程（`pytest_testnodedown`），覆盖闸和设置守卫都由主进程按整轮查。
         workeroutput["runtime_typed_routes"] = sorted(RUNTIME_TYPED_ROUTES)
         workeroutput["runtime_audited_routes"] = sorted(RUNTIME_AUDITED_ROUTES)
+        workeroutput["runtime_book_writing_routes"] = sorted(RUNTIME_BOOK_WRITING_ROUTES)
         workeroutput["coverage_gate_state"] = list(_coverage_gate_state(session))
         return
     if _SETTINGS_GUARD_PATH is not None:
@@ -317,7 +410,18 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
                 ))
 
     enabled, _ = _coverage_gate_state(session)
-    if not enabled or not RUNTIME_TYPED_ROUTES:
+    if not enabled:
+        return
+    # 打点闸（NOWRITE 判据 5）：标着打点的写接口，整轮至少有一次真改了书的内容（`history_point_routes_change_the_book`）。
+    idle = sorted(set(history_point_routes()) - RUNTIME_BOOK_WRITING_ROUTES)
+    if idle:
+        session.exitstatus = 1
+        terminalreporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if terminalreporter is not None:
+            terminalreporter.write_sep("!", "打点闸失败：标着 takes_history_point，整轮没有一次真改了书的内容")
+            for route in idle:
+                terminalreporter.write_line(f"没见改书：{route}（不改书就标 @skips_history_point；改书就补一条让它真改一次书的测试）")
+    if not RUNTIME_TYPED_ROUTES:
         return
     missing = sorted(RUNTIME_TYPED_ROUTES - RUNTIME_AUDITED_ROUTES)
     if missing:

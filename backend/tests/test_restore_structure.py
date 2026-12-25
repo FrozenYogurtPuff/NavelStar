@@ -321,24 +321,30 @@ def test_restore_structure_precondition_order(
     assert actual.get("error", actual.get("detail")) == error
 
 
-def test_restore_structure_skips_history_guard(seeded: Path) -> None:
+def test_restore_structure_takes_the_point_and_baseline_before_it_writes(seeded: Path) -> None:
+    """撤回 AI 拆的一章改的是书：今天还没打「当天第一次改动前」，这一下之前打上、记今日起点，那一份是撤回之前（拆开着）的书
+    （NOWRITE，作者 12-25；~~标 skips、说前端先打「撤回变更前」~~：前端那条老路已经删了，这一条写书之前谁都没记点）。"""
+    from backend import autosave, daily_words
+
     application, _ = _split_application(seeded)
     item_id = _adopt(seeded, application)
-    history_index = seeded / "history" / "index.sqlite3"
-    with sqlite3.connect(history_index) as conn:
+    with sqlite3.connect(seeded / "history" / "index.sqlite3") as conn:  # 拆那一下打的点、记的起点抹掉：当成今天还没写过字
         conn.execute("DELETE FROM version WHERE source='session'")
         conn.commit()
-    session_versions_before = [row for row in list_versions(seeded) if row["source"] == "session"]
+    (seeded / daily_words.FILENAME).unlink()
+    split_total = TestClient(create_app(seeded)).get("/today-words").json()["total"]
+    (seeded / daily_words.FILENAME).unlink(missing_ok=True)
+    assert [row for row in list_versions(seeded) if row["source"] == "session"] == []
+
     response = TestClient(create_app(seeded)).post(f"/change-items/{item_id}/restore-structure")
-    assert response.status_code == 200
-    assert [row for row in list_versions(seeded) if row["source"] == "session"] == session_versions_before
-    client = TestClient(create_app(seeded))
-    ordinary = client.post(
-        "/volumes",
-        json={"id": "01J00000000000000000000001", "position": 2, "title": "普通写入"},
-    )
-    assert ordinary.status_code == 200
-    assert len([row for row in list_versions(seeded) if row["source"] == "session"]) == len(session_versions_before) + 1
+
+    assert response.status_code == 200, response.text
+    assert NEW_CHAPTER_ID not in {chapter["id"] for chapter in load_work(seeded)["chapters"]}
+    autosave.wait_idle()
+    [session] = [row for row in list_versions(seeded) if row["source"] == "session"]
+    with sqlite3.connect(seeded / "history" / f"{session['id']}.sqlite3") as conn:
+        assert conn.execute("SELECT 1 FROM chapter WHERE id=?", (NEW_CHAPTER_ID,)).fetchone() is not None  # 点是撤回之前那一刻的书
+    assert daily_words.baseline(seeded) == split_total
 
 
 def _beat_split_application(package: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:

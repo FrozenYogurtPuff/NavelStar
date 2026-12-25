@@ -49,12 +49,14 @@ SETTINGS_ROUTES_THAT_WRITE_THE_BOOK: dict[str, str] = {}
 # （NOWRITE，作者 12-25）都只动协作库；这几条里 AI 采纳写书走 `adopt.adopt_items`，写之前自己打点（`adopt._session_point`）。
 COLLAB_ROUTES_THAT_WRITE_THE_BOOK: dict[str, str] = {}
 
-# `routes/proposals.py`：改提议结论、舍弃全部、改提议内容、换回原稿只动协作库，不打点（COLLABPOINT，作者 12-24）；采纳、撤回走 `adopt.py`，入口自己打点。
+# `routes/proposals.py`：改提议结论、舍弃全部、改提议内容、换回原稿、放回待处理（revert）只动协作库，不打点（COLLABPOINT、NOWRITE）；采纳、撤回走 `adopt.py`，入口自己打点。
 PROPOSALS_ROUTES_THAT_WRITE_THE_BOOK: dict[str, str] = {
     "POST /deletions": "一次删好几样（章、卡……），删的是书里的东西",
     "POST /deletions/{batch_id}/restore": "把一批删掉的放回书里",
     "POST /tombstones/{tombstone_id}/restore": "把删掉的一样放回书里",
     "POST /chapters/structure-undo": "撤回章节的拆、合、挪，改的是书",
+    "POST /change-items/{item_id}/restore-removed": "提议卡上撤回删除：把删掉的放回书里（NOWRITE 清点：原来标着不打点，写之前谁都没记点）",
+    "POST /change-items/{item_id}/restore-structure": "提议卡上撤回 AI 的拆章 / 合章，改的是书（NOWRITE 清点，同上）",
 }
 
 # `routes/work.py`：换档（只写协作库）、锁（锁不是书的内容）、记下看过版本说明（这台电脑的设置）不打点（SETPOINT、NOWRITE）。

@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.change_set import append_item
-from backend.storage import connect
+from backend.storage import connect, load_work
 
 
 def _rows(package: Path, table: str) -> list[tuple[Any, ...]]:
@@ -139,6 +139,36 @@ def test_an_author_deleted_text_ref_now_comes_back_here_too(seeded: Path, client
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 200, response.text
     assert content() == before
+
+
+def test_restoring_from_a_proposal_card_takes_the_point_and_baseline_before_it_writes(seeded: Path, client: TestClient) -> None:
+    """提议卡上撤回删除（`POST /change-items/{id}/restore-removed`）改的是书：今天还没打点，这一下之前打上「当天第一次改动前」、记今日起点，
+    那一份是复原之前（节点还删着）的书（NOWRITE，作者 12-25；~~标 skips、说前端先打「撤回变更前」~~：前端那条老路已经删了）。"""
+    import sqlite3
+
+    from backend import autosave, daily_words
+    from backend.history import list_versions
+
+    tombstone_id = _delete_with_tombstone(client, "n6")
+    item = append_item(seeded, thread_id="t", round_id="r", kind="planNodeRemove", target={}, payload={}, rationale="r", base={})
+    application = {"kind": "planNodeRemove", "targetId": "n6", "tombstoneId": tombstone_id}
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application}).status_code == 200
+    with sqlite3.connect(seeded / "history" / "index.sqlite3") as conn:  # 删那一下打的点、记的起点抹掉：当成今天还没写过字
+        conn.execute("DELETE FROM version WHERE source='session'")
+        conn.commit()
+    (seeded / daily_words.FILENAME).unlink()
+    deleted_total = client.get("/today-words").json()["total"]
+    (seeded / daily_words.FILENAME).unlink(missing_ok=True)
+
+    restored = client.post(f"/change-items/{item['id']}/restore-removed")
+
+    assert restored.status_code == 200, restored.text
+    assert "n6" in {node["id"] for node in load_work(seeded)["nodes"]}
+    autosave.wait_idle()
+    [session] = [row for row in list_versions(seeded) if row["source"] == "session"]
+    with sqlite3.connect(seeded / "history" / f"{session['id']}.sqlite3") as conn:
+        assert conn.execute("SELECT 1 FROM plan_node WHERE id='n6'").fetchone() is None  # 点是复原之前那一刻的书
+    assert daily_words.baseline(seeded) == deleted_total
 
 
 def test_proposal_card_restore_and_this_route_share_one_spent_mark(seeded: Path, client: TestClient) -> None:

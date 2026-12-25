@@ -43,6 +43,8 @@ def fresh_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(conftest, "RUNTIME_AUDITED_ROUTES", set())
     monkeypatch.setattr(conftest, "WORKER_COVERAGE_GATE_STATES", [])
     monkeypatch.setattr(conftest, "_SETTINGS_GUARD_PATH", None)  # 设置守卫是这一轮真的那一道，不在这里跑
+    # 打点闸（NOWRITE）在同一个收尾里查：这几条测的是覆盖闸，标着打点的路由都当见过真改书；打点闸自己的在下面几条。
+    monkeypatch.setattr(conftest, "RUNTIME_BOOK_WRITING_ROUTES", set(conftest.history_point_routes()))
 
 
 def _fake_session(*, workeroutput: dict[str, Any] | None = None, deselected: int = 0) -> Any:
@@ -137,6 +139,7 @@ def test_parallel_worker_hands_its_share_over_instead_of_gating_alone(monkeypatc
     session = _fake_session(workeroutput={})
     monkeypatch.setattr(conftest, "RUNTIME_TYPED_ROUTES", {"get /a", "get /b"})
     monkeypatch.setattr(conftest, "RUNTIME_AUDITED_ROUTES", {"get /a"})
+    monkeypatch.setattr(conftest, "RUNTIME_BOOK_WRITING_ROUTES", {"PUT /chapters/{chapter_id}/text"})
     conftest.pytest_sessionfinish(session, 0)
 
     # 一个 worker 只跑了一部分，它自己那份缺 get /b 是正常的：不在 worker 里判红，交给主进程并起来再查。
@@ -144,5 +147,75 @@ def test_parallel_worker_hands_its_share_over_instead_of_gating_alone(monkeypatc
     assert session.config.workeroutput == {
         "runtime_typed_routes": ["get /a", "get /b"],
         "runtime_audited_routes": ["get /a"],
+        "runtime_book_writing_routes": ["PUT /chapters/{chapter_id}/text"],
         "coverage_gate_state": [True, ""],
     }
+
+
+# ---- 打点闸（NOWRITE 判据 5）：标着打点的写接口整轮至少真改一次书的内容，各个 worker 的并起来算 ------------------------------
+
+
+def _book_writing_share(monkeypatch: pytest.MonkeyPatch, seen: set[str]) -> dict[str, Any]:
+    """一个 worker 跑完、交出它见过真改书的那几条（`workeroutput`）。"""
+    monkeypatch.setattr(conftest, "RUNTIME_TYPED_ROUTES", set())
+    monkeypatch.setattr(conftest, "RUNTIME_AUDITED_ROUTES", set())
+    monkeypatch.setattr(conftest, "RUNTIME_BOOK_WRITING_ROUTES", set(seen))
+    output: dict[str, Any] = {}
+    conftest.pytest_sessionfinish(_fake_session(workeroutput=output), 0)
+    return output
+
+
+def _controller_finishes(monkeypatch: pytest.MonkeyPatch, *outputs: dict[str, Any]) -> Any:
+    monkeypatch.setattr(conftest, "RUNTIME_BOOK_WRITING_ROUTES", set())
+    _controller_receives(monkeypatch, *outputs)
+    controller = _fake_session()
+    conftest.pytest_sessionfinish(controller, 0)
+    return controller
+
+
+@pytest.mark.usefixtures("fresh_gate")
+def test_history_point_gate_names_a_takes_route_no_worker_saw_change_the_book(monkeypatch: pytest.MonkeyPatch) -> None:
+    takes = conftest.history_point_routes()
+    assert len(takes) > 60 and "PATCH /work" in takes and "PUT /ai-mode" not in takes  # 筛法没坏
+    half = len(takes) // 2
+    first = _book_writing_share(monkeypatch, set(takes[:half]) - {"PATCH /work"})
+    second = _book_writing_share(monkeypatch, set(takes[half:]) - {"PATCH /work"})
+    controller = _controller_finishes(monkeypatch, first, second)
+    assert controller.exitstatus == 1
+    assert controller.config.pluginmanager.get_plugin("terminalreporter").lines == [
+        "打点闸失败：标着 takes_history_point，整轮没有一次真改了书的内容",
+        "没见改书：PATCH /work（不改书就标 @skips_history_point；改书就补一条让它真改一次书的测试）",
+    ]
+
+
+@pytest.mark.usefixtures("fresh_gate")
+def test_history_point_gate_passes_when_the_workers_together_saw_every_takes_route_change_the_book(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    takes = conftest.history_point_routes()
+    first = _book_writing_share(monkeypatch, set(takes[::2]))
+    second = _book_writing_share(monkeypatch, set(takes[1::2]))
+    controller = _controller_finishes(monkeypatch, first, second)
+    assert controller.exitstatus == 0
+    assert controller.config.pluginmanager.get_plugin("terminalreporter").lines == []
+
+
+def test_book_content_digest_ignores_revision_timestamps_and_locks_but_not_the_title(seeded: Path) -> None:
+    """改书名算改了书；只动 revision、`*_at`、锁不算（`book_content_digest`）。摘的时候不碰书的文件夹（读的是拷出去的那一份）。"""
+    import sqlite3
+    from contextlib import closing
+
+    from backend.locks import toggle_lock
+
+    listing = sorted((p.name, p.stat().st_mtime_ns) for p in seeded.iterdir())
+    folder = seeded.stat().st_mtime_ns
+    before = conftest.book_content_digest(seeded)
+    assert before is not None and conftest.book_content_digest(seeded) == before
+    assert seeded.stat().st_mtime_ns == folder and sorted((p.name, p.stat().st_mtime_ns) for p in seeded.iterdir()) == listing
+    toggle_lock(str(seeded), "chapter", "c3")  # 锁 + revision 加一
+    with closing(sqlite3.connect(seeded / "work.sqlite3")) as conn, conn:
+        conn.execute("UPDATE writing_rule SET updated_at = 'x'")
+    assert conftest.book_content_digest(seeded) == before
+    with closing(sqlite3.connect(seeded / "work.sqlite3")) as conn, conn:
+        conn.execute("UPDATE work SET title = title || '（改）'")
+    assert conftest.book_content_digest(seeded) != before

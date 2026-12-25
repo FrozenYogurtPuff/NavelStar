@@ -208,7 +208,7 @@ def register(app: FastAPI) -> None:
             raise
 
     @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
-    @skips_history_point  # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
+    @skips_history_point  # 只动协作库、不碰书（NOWRITE 清点，12-25）：把一条放回待处理只改条目的状态（`change_set.revert_status`）；~~前端先打「撤回变更前」~~
     def post_change_item_revert(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..adopt import book_lock
         selected = str(selected_package(package))
@@ -244,7 +244,7 @@ def register(app: FastAPI) -> None:
         return tombstone
 
     @app.post("/change-items/{item_id}/restore-removed", response_model=None, responses={200: {"model": RestoreRemovedResponse}})
-    @skips_history_point  # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
+    @takes_history_point  # 把删掉的放回书里（`tombstone.restore_tombstone`），改的是书（NOWRITE 清点，12-25）：~~标 skips、说前端先打「撤回变更前」~~，前端那条老路已经删了，写之前谁都没记点
     def post_restore_removed(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..change_set import get_item
         from ..tombstone import RestoreConflict, get, restore_tombstone
@@ -373,7 +373,7 @@ def register(app: FastAPI) -> None:
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
 
     @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
-    @skips_history_point  # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
+    @takes_history_point  # 撤回 AI 的拆章 / 合章，改的是书（`restored_structure`，NOWRITE 清点，12-25）：~~标 skips、说前端先打「撤回变更前」~~，前端那条老路已经删了，写之前谁都没记点
     def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..change_set import get_item
 

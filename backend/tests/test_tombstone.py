@@ -21,6 +21,12 @@ from backend.timeline import delete_time_node
 from backend.tombstone import get, restore, validate
 
 
+def _saved_besides_the_days_first(package: Path) -> int:
+    """历史版本里除「当天第一次改动前」以外的那几份。提议卡上撤回删除（`restore-removed`）改的是书、标着打点（NOWRITE 清点，12-25）：
+    打点在写之前，被拒（409）时当天那一份可能已经打了——宁可多一份、不能少一份（单子 order-be-nowrite「不做的」）；别的一份都不该多。"""
+    return len([one for one in list_versions(package) if one["source"] != "session"])
+
+
 def _rows(package: Path, table: str, order: str = "id") -> list[tuple[object, ...]]:
     with connect(package) as conn:
         return [tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY {order}")]
@@ -309,14 +315,14 @@ def test_restore_removed_time_rejects_missing_card(seeded: Path) -> None:
     item_id = _adopt_for_restore(seeded, "timePointRemove", "t1", str(deleted["tombstoneId"]))
     delete_card(seeded, "concept", "k1")
     before_work = load_work(seeded)
-    before_versions = len(list_versions(seeded))
+    before_versions = _saved_besides_the_days_first(seeded)
     with TestClient(create_app(seeded)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 409
     assert response.json()["error"] == "already_modified"
     assert "card is missing" in str(response.json()["detail"])
     assert load_work(seeded) == before_work
-    assert len(list_versions(seeded)) == before_versions
+    assert _saved_besides_the_days_first(seeded) == before_versions
 
 
 def test_restore_removed_route_time_shape(seeded: Path) -> None:
@@ -378,7 +384,7 @@ def _restore_relation_after_deleting_time(seeded: Path, time_id: str) -> tuple[A
     item_id = _adopt_for_restore(seeded, "relationRemove", "rel1", str(deleted["tombstoneId"]))
     delete_time_node(seeded, time_id)
     before_work = load_work(seeded)
-    before_versions = len(list_versions(seeded))
+    before_versions = _saved_besides_the_days_first(seeded)
     with TestClient(create_app(seeded)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     return response, tombstone, before_work, before_versions
@@ -392,7 +398,7 @@ def test_restore_removed_relation_rejects_missing_snapshot_time_point(seeded: Pa
     assert "snapshot time point is missing" in detail
     assert "relation existence time point is missing" not in detail
     assert load_work(seeded) == before_work
-    assert len(list_versions(seeded)) == before_versions
+    assert _saved_besides_the_days_first(seeded) == before_versions
 
 
 def test_restore_removed_relation_rejects_missing_existence_time_point(seeded: Path) -> None:
@@ -407,7 +413,7 @@ def test_restore_removed_relation_rejects_missing_existence_time_point(seeded: P
     assert "relation existence time point is missing" in detail
     assert "snapshot time point is missing" not in detail
     assert load_work(seeded) == before_work
-    assert len(list_versions(seeded)) == before_versions
+    assert _saved_besides_the_days_first(seeded) == before_versions
 
 
 def test_patch_reverted_rejected_and_unchanged(seeded: Path) -> None:
@@ -519,13 +525,13 @@ def test_restore_removed_route_rejects_every_modified_precondition(seeded: Path,
     item_id = _adopt_for_restore(seeded, kind, target, str(deleted["tombstoneId"]))
     _restore_conflict_mutators()[mutator](seeded, stone["payload"])
     changed = load_work(seeded)
-    history_before = len(list_versions(seeded))
+    history_before = _saved_besides_the_days_first(seeded)
     with TestClient(create_app(seeded)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 409, case_id
     assert response.json()["error"] == "already_modified"
     assert load_work(seeded) == changed
-    assert len(list_versions(seeded)) == history_before
+    assert _saved_besides_the_days_first(seeded) == history_before
 
 
 def test_restore_route_does_not_create_history_before_validation(seeded: Path) -> None:
@@ -534,11 +540,11 @@ def test_restore_route_does_not_create_history_before_validation(seeded: Path) -
     stone = get(str(seeded), deleted["tombstoneId"])
     assert stone is not None
     _restore_conflict_mutators()["time-id-reused"](seeded, stone["payload"])
-    before = len(list_versions(seeded))
+    before = _saved_besides_the_days_first(seeded)
     with TestClient(create_app(seeded)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 409
-    assert len(list_versions(seeded)) == before
+    assert _saved_besides_the_days_first(seeded) == before
 
 
 @pytest.mark.parametrize("operation,table,target", [
@@ -568,14 +574,14 @@ def _assert_restore_conflict(
         mutate(conn)
         conn.commit()
     before = load_work(package)
-    history_before = len(list_versions(package))
+    history_before = _saved_besides_the_days_first(package)
     with TestClient(create_app(package)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 409
     assert response.json()["error"] == "already_modified"
     assert response.json()["detail"] == [expected_reason]
     assert load_work(package) == before
-    assert len(list_versions(package)) == history_before
+    assert _saved_besides_the_days_first(package) == history_before
 
 
 def test_restore_time_parent_missing(seeded: Path) -> None:
@@ -616,13 +622,13 @@ def test_restore_plan_id_reused(seeded: Path) -> None:
         conn.execute("INSERT INTO plan_node(id,line_id,parent_id,position,title,body,time_point_id) VALUES ('n1','reuse-line',NULL,0,'reused','',NULL)")
         conn.commit()
     before = load_work(seeded)
-    history_before = len(list_versions(seeded))
+    history_before = _saved_besides_the_days_first(seeded)
     with TestClient(create_app(seeded)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 409
     assert response.json()["error"] == "already_modified"
     assert load_work(seeded) == before
-    assert len(list_versions(seeded)) == history_before
+    assert _saved_besides_the_days_first(seeded) == history_before
 
 
 def test_restore_plan_parent_missing(seeded: Path) -> None:
@@ -744,7 +750,7 @@ def test_restore_time_existence_restores_both_deleted_endpoints(seeded: Path) ->
         ("relationRemove", delete_card, "rel1", "relation"),
     ],
 )
-def test_successful_restore_removed_does_not_create_history(
+def test_successful_restore_removed_takes_only_the_days_first_point(
     seeded: Path,
     kind: str,
     delete: Callable[..., dict[str, Any]],
@@ -754,11 +760,12 @@ def test_successful_restore_removed_does_not_create_history(
     args: tuple[Any, ...] = (target,) if kind != "relationRemove" else ("relation", target)
     deleted = delete(seeded, *args, tombstone=True)
     item_id = _adopt_for_restore(seeded, kind, target, str(deleted["tombstoneId"]))
-    before = len(list_versions(seeded))
+    before = _saved_besides_the_days_first(seeded)
     with TestClient(create_app(seeded)) as client:
         response = client.post(f"/change-items/{item_id}/restore-removed")
     assert response.status_code == 200
-    assert len(list_versions(seeded)) == before
+    assert _saved_besides_the_days_first(seeded) == before  # ~~一份都不打~~：只有当天第一次改动前那一份（守卫），不另打「撤回变更前」
+    assert [one["source"] for one in list_versions(seeded)].count("session") == 1
 
 
 def test_restore_error_codes_and_no_application(seeded: Path) -> None:
