@@ -71,6 +71,7 @@ function harness(initial: Row[]) {
   return {
     queue,
     slot,
+    check,
     status,
     conflicts,
     failures,
@@ -201,6 +202,41 @@ describe("写入链带底稿（BASECHECK）", () => {
     act(() => h.type("b", "改另一格"));
     await drain();
     expect(h.sent.at(-1)).toEqual({ text: "改另一格", base: { text: "另一格" } });
+  });
+
+  /**
+   * 立刻发那一路开了 `unlessUnchanged`（NOWRITE 返工 2），先看这一格是不是扣着等作者选、再判「没改」（返工 3 第 2 条，CONTROL 12-25）：前一笔 A→B 回来 409、库里是 C
+   * （已确认值换成 C、B 扣着）；排在后面的那一笔正好选了 C。~~先判没改~~：它判成「和书里一样」不发，扣着的还是 B，作者按〔保留我的修改〕存进去的是 B、屏幕上却是 C。
+   * 现在它并进扣着的那一格；按〔保留我的修改〕重发的是这一笔（C），库里本来就是 C，写入链判「和书里一样」不再发——B 一次都不会被存进去。
+   */
+  it("立刻发那一路：前一笔 409 扣着、后一笔正好选了库里那一份 → 并进扣着的那一格；〔保留我的修改〕不会把前一笔存进去", async () => {
+    const h = harness([{ id: "a", text: "A" }]);
+    const put = (text: string) =>
+      h.slot.write({
+        unlessUnchanged: true,
+        send: async (base) => {
+          const body = { text, base };
+          h.sent.push(body);
+          return text === "B" ? stale({ text: "C" }) : ok();
+        },
+        confirm: (held) => held.map((row) => (row.id === "a" ? { ...row, text } : row)),
+        describe: { scope: "测试", subject: "a", action: "update" },
+        baseCheck: h.check("a") as unknown as BaseCheck<Row[], undefined>,
+      });
+    act(() => {
+      put("B");
+      put("C");
+    });
+    await drain();
+    expect(h.sent.map((one) => one.text)).toEqual(["B"]);
+    const [held] = h.queue.conflicts();
+    expect(held?.current).toEqual({ text: "C" });
+    act(() => h.queue.keepMine(held!.key));
+    await drain();
+    // 没有第二笔 B：重发的是并进来的那一笔（C），库里已经是 C，不再发。
+    expect(h.sent.map((one) => one.text)).toEqual(["B"]);
+    expect(h.queue.conflicts()).toEqual([]);
+    expect(h.queue.unsaved()).toBe(false);
   });
 
   it("不带 baseCheck 的写法照旧：send 拿不到底稿（老写法、范围那几笔）", async () => {

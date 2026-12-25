@@ -1352,18 +1352,22 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         state as SlotState<unknown>,
         async () => {
           queuedAll.delete(token);
+          // 先看这一格是不是正扣着等作者选（BASECHECK），再判「没改」——同打字那一路（`flushPending`）。~~先判没改~~：前一笔 409、扣着的是作者那一份、已确认值换成了
+          // 库里那一份，这一笔正好选了库里那一份 → 判成没改不发，扣着的还是前一份，作者按〔保留我的修改〕存进去的是前一份，屏幕上却是这一份（NOWRITE 返工 3 第 2 条）。
+          if (record !== null && check !== undefined && key !== null) {
+            const waiting = conflicts.get(key);
+            if (waiting !== undefined) {
+              waiting.confirm = (target) => job.confirm(target as T);
+              waiting.resend = () => slotWrite(job);
+              tellConflicts();
+              return null;
+            }
+          }
           if (job.unlessUnchanged === true && record?.pinned === undefined && !state.keepFailed && !state.maybeWritten) {
             const next = job.confirm(state.confirmed);
             if (next !== state.confirmed && sameValue(next, state.confirmed)) return null;
           }
           if (record === null || check === undefined || key === null) return job.send();
-          const waiting = conflicts.get(key);
-          if (waiting !== undefined) {
-            waiting.confirm = (target) => job.confirm(target as T);
-            waiting.resend = () => slotWrite(job);
-            tellConflicts();
-            return null;
-          }
           return job.send(record.pinned ?? check.base(state.confirmed, undefined));
         },
         () => {

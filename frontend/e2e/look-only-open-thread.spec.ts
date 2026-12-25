@@ -130,3 +130,40 @@ test("左右两组各一个协作标签：刷新 0 笔；换到另一组恰好�
   await collabTabs(page, "left").first().click();
   expect((await watcher.drain()).map((one) => one.threadId)).toEqual([A]);
 });
+
+/**
+ * 记着的那条对话在别处删了（NOWRITE 返工 3 第 1 条，CONTROL 12-25）：标签记录指着 X、X 已删 → 刷新停在目录、恰好写一笔「目录」；再从目录点开 A → 恰好一笔 A。
+ * ~~挂上那一刻记死要等的那一处（X）~~：目录读回来没有 X，这个标签回到主页（id 不变、这一格不重挂），等的那一处永远等不到，这一格卸掉之前一笔都不写。
+ */
+test("记着的那条对话在别处删了：刷新停在目录、恰好一笔「目录」；再点开另一条恰好一笔", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  const X = "e2e-open-x";
+  await seedTwoThreads(world);
+  await proposeTextRounds(world, { threadId: X, chapterId: "c3", rounds: [[{ exact: "雨落到第三更才停", text: "雨下到三更才歇" }]] });
+  await page.goto("/");
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(collabTabs(page, "right").first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => Object.keys(window.localStorage).some((one) => one.startsWith("navelstar.tabs.v1:"))), { timeout: 15_000 }).toBe(true);
+  // 标签记录里右组只摆一个协作标签，指着 X。
+  await page.evaluate((x) => {
+    const key = Object.keys(window.localStorage).find((one) => one.startsWith("navelstar.tabs.v1:"));
+    if (key === undefined) throw new Error("没有标签记录");
+    const stored = JSON.parse(window.localStorage.getItem(key) ?? "{}") as { tabs: { right: { tabs: unknown[]; active: string | null; minimized: boolean } } };
+    stored.tabs.right.tabs = [{ id: "tlx", kind: "collab", target: `thread:${x}`, label: "对话 X" }];
+    stored.tabs.right.active = "tlx";
+    stored.tabs.right.minimized = false;
+    window.localStorage.setItem(key, JSON.stringify(stored));
+  }, X);
+  // X 在别处删了（另一个标签页、别的设备）。
+  const removed = await fetch(`${world.backendBase}/agent/threads/${encodeURIComponent(X)}`, { method: "DELETE" });
+  expect(removed.ok, `DELETE X → ${removed.status}`).toBe(true);
+  const watcher = watchOpenThread(page);
+
+  await page.reload();
+  const rowA = group(page, "right").locator(`[data-thread-row="${A}"] > button`).first();
+  await expect(rowA).toBeVisible({ timeout: 30_000 });
+  expect(await watcher.drain(), "刷新：停在目录").toEqual([{ kind: "list" }]);
+
+  await rowA.click();
+  expect((await watcher.drain()).map((one) => one.threadId), "点开 A").toEqual([A]);
+});

@@ -235,7 +235,7 @@ import {
 import { useShownDiffView } from "./DiffViewPicker";
 import { CollabPaneSlot, useAnsweredElsewhere, useCollabInstance, useExpandCollab, useNoteCollabRunning, useRevealItem } from "./CollabDock";
 import { useOptionalTabs } from "../tabs/TabsProvider";
-import { collabTarget, locateTab, threadLabel } from "../tabs/tabModel";
+import { collabTarget, locateTab, threadLabel, type CollabTarget } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -2889,6 +2889,9 @@ const OPEN_ASKED = new WeakSet<object>();
 const WRITTEN_OPEN = new WeakMap<object, OpenThread>();
 /** 开书时照标签记录种过 `WRITTEN_OPEN` 的那几层（只种一次：之后挂上的那几份不种）。 */
 const OPEN_SEEDED = new WeakSet<object>();
+/** 协作标签指着的那一处换成「开着哪条」的说法（`PUT /agent/open-thread` 那一份）：主页 → 目录，拟稿 → 新对话。 */
+const openOf = (target: CollabTarget): OpenThread =>
+  target.kind === "thread" ? { kind: "thread", threadId: target.threadId } : { kind: target.kind === "home" ? "list" : "new", threadId: null };
 /** 目录上一次滚到哪儿记在协作标签页记忆里的那一格（`CollabTab` 的 `directoryMemory`）。 */
 const DIRECTORY_KEY = "collab:directory";
 
@@ -3159,8 +3162,12 @@ function CollabTab({
    * 读回来的那一份交给了协作标签（`enterThread` / `toDraft`），等它落到这一格上（「标签 → 这一格」那个 effect 下一拍才钉上、换视图）：中间那一拍「此刻开着哪条」还是
    * 初值「目录」，不许写回去（把记着的那一条盖成「目录」，再写一遍那一条——CONTROL 那份 continuation-flow「开页那一下没有把记着的那一条写回成别的」守着）。
    * 对上了就清掉、记成写过。
+   *
+   * **等的是这个标签此刻指着的那一处**（`ownTarget` 现算，`openOf`），这里只记「还在等」（NOWRITE 返工 3 第 1 条，CONTROL 12-25）。~~挂上那一刻记死一份
+   * 要等的那一处~~：记着的那一条在别处删了，目录读回来标签回到主页（id 不变、这一格不重挂），这一格停在目录，永远等不到那一条，卸掉之前一笔都不写；挂上到落定之间
+   * 作者点了别处、拟好的一句送进来（`homeBecame` / `draftBecame`）也一样卡住。
    */
-  const awaitingTab = useRef<OpenThread | null>(null);
+  const awaitingTab = useRef(false);
   const ownTabRef = useRef(ownTab);
   ownTabRef.current = ownTab;
   /**
@@ -3188,11 +3195,8 @@ function CollabTab({
       // 每一份都先等落到记录里那一处（`awaitingTab`）再比：挂上那一拍这一格还是初值「目录」，下一拍才钉上记着的那一条——~~不等~~，那一拍先写一笔「目录」、钉上再写一笔。
       const recorded = ownTabRef.current === null ? null : collabTarget(ownTabRef.current);
       if (recorded !== null) {
-        const target: OpenThread =
-          recorded.kind === "thread"
-            ? { kind: "thread", threadId: recorded.threadId }
-            : { kind: recorded.kind === "home" ? "list" : "new", threadId: null };
-        awaitingTab.current = target;
+        const target = openOf(recorded);
+        awaitingTab.current = true;
         if (instance.front && collabAll !== null && !OPEN_SEEDED.has(collabAll)) {
           OPEN_SEEDED.add(collabAll);
           writtenOpen.set(target);
@@ -3243,7 +3247,7 @@ function CollabTab({
         const tabs = collabTabsRef.current;
         if (saved.kind === "thread" && saved.threadId !== null) {
           if (tabs !== null && ownTabRef.current !== null) {
-            awaitingTab.current = saved;
+            awaitingTab.current = true;
             tabs.enterThread(saved.threadId);
           } else {
             session.pinThread({ threadId: saved.threadId });
@@ -3253,7 +3257,7 @@ function CollabTab({
           }
         } else if (saved.kind === "new") {
           if (tabs !== null && ownTabRef.current !== null) {
-            awaitingTab.current = saved;
+            awaitingTab.current = true;
             tabs.toDraft();
           } else setView({ kind: "live" });
         }
@@ -3273,11 +3277,12 @@ function CollabTab({
     // 只 live 那一份写（每个协作标签一份时，几份各写各的就是谁后画谁算；记的是看得见 / 聚焦的那一条，单子 order-dual-run）。
     // ~~只 live 那一份写~~：看得见的那个协作标签那一份写（`front`，主页也算——回到主页要记成「目录」，主页不跟 live 以后 live 那一份管不到它）。
     if (!restoredOpen || !instance.front) return;
-    const waiting = awaitingTab.current;
-    if (waiting !== null) {
-      if (!sameOpenThread(waiting, openNow)) return;
-      // 落到了：再和上一次写出去的那一处比（开书时种下的、读回来的那一份就是它，不写；后挂上的那一份比出来不一样，是一次切换，写）。
-      awaitingTab.current = null;
+    if (awaitingTab.current) {
+      // 等的是这个标签此刻指着的那一处：标签改指了（记着的那一条没了回主页、作者点了别处），等的跟着改。这一格没挂标签（`ownTarget` 空）就不等。
+      const waiting = ownTarget === null ? null : openOf(ownTarget);
+      if (waiting !== null && !sameOpenThread(waiting, openNow)) return;
+      // 落到了：再和上一次写出去的那一处比（开书时种下的、读回来的那一份就是它，不写；后挂上的、回到主页的那一份比出来不一样，是一次切换，写）。
+      awaitingTab.current = false;
     }
     const held = writtenOpen.get();
     if (held !== null && sameOpenThread(held, openNow)) return;
@@ -3285,7 +3290,7 @@ function CollabTab({
     void putOpenThread(openNow);
     // `openNow` 每次渲染是一份新对象：比的是它那两格。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restoredOpen, instance.front, openNow.kind, openNow.threadId]);
+  }, [restoredOpen, instance.front, openNow.kind, openNow.threadId, ownKey]);
   /**
    * 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。标签页里记在这个协作标签的页记忆里（`collab:directory`）：每个协作标签一份协作格，
    * 看不见了那一份就卸了，~~记在这一格的 state 里~~ 点回来就从顶上开始；这一份开出来的新标签（「＋ 新对话」、主页就地变成对话时补的新主页）接这个标签那一份
