@@ -7972,9 +7972,9 @@ export function WriteSurface() {
               左边这一块排成两列（NOWRITE，CONTROL 12-25 定）：第一列面包屑、章名那一行，第二列只放「今日」、和章名那一行基线对齐。「今日」出现 / 消失 / 跨过 0
               时第一列不变宽，「N 字」留在原来的右边缘不挪；第二列真占宽度，从右边那三行剩下的里面出（右栏 `min-w-0 flex-1`，自己截短），不盖住右栏。
               ~~「今日」跟在「N 字」后面~~：字数那一组贴在第一列右边缘，「今日」一加就把「N 字」往左推一截。折行时（`headerFolded`）照旧跟在「N 字」后面。
-              章名那一行能缩（`min-w-0`）、章名截短；右边那三行至少留 12rem（`min-w-48`）、自己截短（时间点那一行限在这一栏宽里，`CurrentStoryTimePicker`）。
-              ~~不能缩~~：章名那一行最窄只到章名的全长，长章名把字数和「今日」挤出抬头；~~右栏 `min-w-0`~~ 被挤到 0 宽，长时间点名往左溢出来盖住字数（NOWRITE e2e
-              长章名那一条量出来的）。折行时左块自己也要能缩（`min-w-0`，那时它和右栏在一行里换行排）；不折时网格那一支不用（打刀量不出差别）。
+              章名那一行能缩（`min-w-0`）、章名截短；右边那三行自己截短（时间点那一行限在这一栏宽里，`CurrentStoryTimePicker`）。~~不能缩~~：章名那一行最窄只到
+              章名的全长，长章名把字数和「今日」挤出抬头、右栏挤到 0 宽，长时间点名往左溢出来盖住字数（NOWRITE e2e 长章名那一条量出来的）。折行时左块自己也要能缩
+              （`min-w-0`，那时它和右栏在一行里换行排）。不折时网格那一支的 `min-w-0`、右栏留 12rem 都试过，打刀拿掉照样绿，没加。
             */}
             <div data-chapter-header-main="" className={headerFolded ? "min-w-0" : "grid grid-cols-[auto_auto] items-baseline"}>
               {/*
@@ -8136,7 +8136,7 @@ export function WriteSurface() {
             <div
               data-chapter-header-meta=""
               data-chapter-header-folded={headerFolded ? "" : undefined}
-              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-48 flex-1 flex-col items-end gap-0.5"}
+              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-0.5"}
             >
               <ChapterPlanNodes chapterId={chapter.id} />
               <CurrentStoryTimePicker time={time} derived={derived} rowLayout={headerFolded} />
