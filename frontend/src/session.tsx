@@ -1313,7 +1313,7 @@ export type Session = {
   setSearchOpen: (open: boolean) => void;
   setPlanFocus: (id: string | null) => void;
   /**
-   * 空包开工引导的三件事（AC2 / AC3 / AC5）。空标题不发；两个 `create` 返回新
+   * 空包开工引导的三件事（AC2 / AC3 / AC5）。空标题、和现在一样的标题不发；两个 `create` 返回新
    * 建对象的 id，**并且当场把选中切过去**——建完不切，屏幕上和没建一样。
    */
   setWorkTitle: (title: string) => void;
@@ -6364,6 +6364,9 @@ function SessionState({
   const setWorkTitle = (rawTitle: string) => {
     const title = rawTitle.trim();
     if (title === "") return;
+    // 名字没变不发（NOWRITE，作者 12-25）：点开书名什么都不改、按回车或点去别处，原来照样发一笔 `PATCH /work`——后端那一下是改书，打「当天第一次改动前」
+    // 的点、记今日起点，章字数旁就多出「今日 0」。比的是屏幕上这一份（`workTitleRef`，还没落定的那一笔也算），同 `renameNoteFolder`「名字没变不发」。
+    if (title === workTitleRef.current) return;
     setTitle(title);
     workTitleSlot.write({
       send: (base) => patchWork(base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
@@ -7763,6 +7766,16 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? `${scope}:${targetId}` : `${`${scope}:${targetId}`}:once`,
       merge: () => text,
+      /*
+        和书里那一份一样就不发（NOWRITE）：书里那一份同底稿的取法——纲目那一槽有这一格就是它，没有就是章 / 卷那一行上的（空的章纲在纲目那一槽里压根没有那一格，
+        照 `confirm` 套出来多一格、照值比永远是「改了」，打一个字再删掉就发一笔 `{text: ""}`）。这一项不在了（取不到那一行）照发。
+      */
+      noChange: (held, merged) => {
+        if (targetId in held[slotKey]) return held[slotKey][targetId] === merged;
+        const rows: readonly { id: string; outline?: string }[] = scope === "volume" ? peekConfirmed(volumeSlot) : peekConfirmed(chapterSlot);
+        const row = rows.find((one) => one.id === targetId);
+        return row !== undefined && (row.outline ?? "") === merged;
+      },
       send: (merged, base) => {
         const body = base === undefined ? { text: merged } : { text: merged, base: { text: String(base.text ?? "") } };
         return scope === "volume" ? saveVolumeOutline(targetId, body) : unlessRemoved(targetId, () => saveChapterOutline(targetId, body));
@@ -8509,6 +8522,8 @@ function SessionState({
         screen: { read: () => notesRef.current, write: setNotes },
       }),
       confirm: (held, merged) => noteToFront(held, id, merged.body, at),
+      // 正文和存好的那一份一样就不发（NOWRITE）：`confirm` 顺手换了最后修改时间、排到最前，照值比永远不一样，这里只比正文。
+      noChange: (held, merged) => held.find((note) => note.id === id)?.body === merged.body,
       describe: { scope: "笔记", subject: noteLabel(id), action: "update" },
     });
   };

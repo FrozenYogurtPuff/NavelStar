@@ -275,6 +275,11 @@ export type SlotPatchJob<T, M> = {
   /** 带底稿（BASECHECK，见 `BaseCheck`）。不给 = 不带。 */
   baseCheck?: BaseCheck<T, M>;
   confirm: (held: T, merged: M) => T;
+  /**
+   * 这一笔套上去等于什么都没改（NOWRITE）：那就不发。不给 = 拿 `confirm` 套一遍：交回新的一份、照值比和已确认值一样（`sameValue`）才算没改；原样交回
+   * 同一个引用的（这一格的已确认值不在槽里）判不了，照发。`confirm` 会顺手换别的格（笔记的最后修改时间）、照值比永远不一样的，自己给。
+   */
+  noChange?: (held: T, merged: M) => boolean;
   describe: WriteDescription;
   failureMode?: FailureMode;
 };
@@ -414,6 +419,25 @@ export type WriteQueue = {
   /** 〔改用最新内容〕：丢掉作者没存的那一份，屏幕上那一格换成库里那一份。 */
   takeLatest: (key: string) => void;
 };
+
+/**
+ * 两份已确认值一不一样（`flushPending` 判「这一笔什么都没改」用）：照值比，同一个引用直接算一样。槽里放的是普通的对象、数组、字符串、数字（从 JSON 来、
+ * 由 `confirm` 拼出来），`confirm` 只换改到的那一格、别的照旧引用，比起来只真比改到的那一格。
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    const other = b as unknown[];
+    return a.length === other.length && a.every((one, index) => sameValue(one, other[index]));
+  }
+  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  const left = Object.keys(a);
+  const right = b as Record<string, unknown>;
+  if (left.length !== Object.keys(right).length) return false;
+  return left.every((key) => Object.prototype.hasOwnProperty.call(right, key) && sameValue((a as Record<string, unknown>)[key], right[key]));
+}
 
 /** 打字停多久才发：数和来历在 `writeDelay.ts`（挪过去是为了 e2e 也读得到，见那里），这里原样转出去，别处照旧从这里取。 */
 export { WRITE_DELAY };
@@ -619,6 +643,12 @@ type SlotState<T> = {
    * 这一槽整槽不参与回滚（同从前的 `keepFailed`），直到下一笔成功或换世界。
    */
   landedAhead: boolean;
+  /**
+   * 这一槽碰上过一笔「后端多半已经写了」的失败（`MAYBE_WRITTEN`，回滚那一种）：已确认值还是写之前那一份，库里可能已经是新的，要等接书（`rebase` /
+   * `commit`）把它换成库里那一份才可信。这期间合并器里的那几笔**不判「什么都没改」、照发**（NOWRITE）：作者在接书落地之前打回原样，照已确认值比是
+   * 「没改」，不发的话屏幕是旧字、库里是新字。下一笔成功、接书换值、换世界时清掉。
+   */
+  maybeWritten: boolean;
 };
 
 /**
@@ -638,6 +668,8 @@ type Pending = {
   remerge: (previous: unknown) => unknown;
   send: (merged: unknown, base?: BaseCells) => Promise<WriteResult>;
   confirm: (held: unknown, merged: unknown) => unknown;
+  /** 这一笔套上去什么都没变（`SlotPatchJob.noChange`）：轮到它时不发。 */
+  noChange: (held: unknown, merged: unknown) => boolean;
   describe: WriteDescription;
   mode: FailureMode;
   /** 带底稿（BASECHECK）。 */
@@ -953,6 +985,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     if (slot !== null) {
       slot.keepFailed = false;
       slot.landedAhead = false;
+      slot.maybeWritten = false;
     }
     retryAttempt = 0;
     handlersRef.current.onRevision(revision);
@@ -1144,7 +1177,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
             return;
           }
           handleFailure(result.failure, describe, mode, slot, keepPending);
-          if (MAYBE_WRITTEN.has(result.failure.kind)) handlersRef.current.onMaybeWritten?.(result.failure);
+          if (MAYBE_WRITTEN.has(result.failure.kind)) {
+            if (slot !== null) slot.maybeWritten = true;
+            handlersRef.current.onMaybeWritten?.(result.failure);
+          }
           return;
         }
         landed = true;
@@ -1195,6 +1231,13 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
             tellConflicts();
             return null;
           }
+          /*
+            这一笔套到已确认值上什么都没变（打了一个字又删掉、点开一格又原样离开）：不发（NOWRITE，作者 12-25）。~~照发一笔和书里一模一样的~~——后端那一下
+            是改书，打「当天第一次改动前」的点、记今日起点，章字数旁多出「今日 0」。在这里比、不在各调用处比：轮到它这一刻的已确认值才是书里现在那一份
+            （前面几笔刚落定的也算进去了）。钉着底稿的（接书时这一格换过）、这一槽压着 keep 失败的、这一槽刚碰上「后端多半已经写了」还没接书的（`maybeWritten`）照发：
+            前者要让后端核底稿，后两种的已确认值不可信。
+          */
+          if (item.pinned === undefined && !item.slot.keepFailed && !item.slot.maybeWritten && item.noChange(item.slot.confirmed, merged)) return null;
           // 底稿：钉住的那一份（接书时这一格换过，`Slot.rebase`），不然发出去这一刻照已确认值现取。
           const base =
             item.baseCheck === undefined ? undefined : (item.pinned ?? item.baseCheck.base(item.slot.confirmed, merged));
@@ -1243,6 +1286,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       confirmed: spec.initial,
       keepFailed: false,
       landedAhead: false,
+      maybeWritten: false,
     };
     slots.push(state as SlotState<unknown>);
 
@@ -1282,6 +1326,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
               remerge: () => undefined,
               send: async () => ({ ok: true, revision: 0 }),
               confirm: (held) => job.confirm(held as T),
+              // 立刻发的那一种只拿这一份记底稿（`queuedAll`），不经合并器，不判「什么都没改」。
+              noChange: () => false,
               describe: job.describe,
               mode,
               baseCheck: check,
@@ -1337,6 +1383,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         // 没有底稿就不多传那一个参数（老写法的桩照「只收合并值」那样认）。
         send: (merged, base) => (base === undefined ? job.send(merged as M) : job.send(merged as M, base)),
         confirm: (held, merged) => job.confirm(held as T, merged as M),
+        noChange: (held, merged) => {
+          if (job.noChange !== undefined) return job.noChange(held as T, merged as M);
+          const next = job.confirm(held as T, merged as M);
+          // 原样交回同一个引用 = 这一格的已确认值不在槽里（设定卡分类的模板 / 说明，`BaseCheck.saved` 那几格；这一项刚被后端删掉）：判不了，照发。
+          return next !== held && sameValue(next, held);
+        },
         describe: job.describe,
         mode: job.failureMode ?? "rollback",
         baseCheck: job.baseCheck as BaseCheck<unknown, unknown> | undefined,
@@ -1374,6 +1426,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       patch: slotPatch,
       commit: (next: T) => {
         state.confirmed = next;
+        state.maybeWritten = false;
       },
       amend: (change: (confirmed: T) => T) => {
         state.confirmed = change(state.confirmed);
@@ -1386,6 +1439,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           if (!sameCells(was, item.baseCheck.base(next, item.merged))) item.pinned = was;
         }
         state.confirmed = next;
+        state.maybeWritten = false;
         return before;
       },
     };
@@ -1475,6 +1529,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       for (const slot of slots) {
         slot.keepFailed = false;
         slot.landedAhead = false;
+        slot.maybeWritten = false;
       }
       /**
        * 四：上一次失败的痕迹收干净。**横条、顶栏那颗点、链自己记着的 `failed`

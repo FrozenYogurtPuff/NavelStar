@@ -235,12 +235,12 @@ export function AgentPicker({
             发出去的本来就是屏幕上这一个（`chosenAgent`），写设置一笔一笔排着、后选的盖掉先选的（`commit` 的 `queue` / `latest`）；灰着只会让
             作者觉得「点了没反应」——正是作者 10-15 报的那件事的样子。同滑动条（`EffortSlider` 那一句「保存中不锁滑动条」）。
           */
-          onChange={(event) =>
-            commit({
-              model: event.target.value === "" ? null : event.target.value,
-              reasoningEffort: keptEffort,
-            })
-          }
+          onChange={(event) => {
+            const next = event.target.value === "" ? null : event.target.value;
+            // 选的就是眼前这一个：不写（NOWRITE，作者 12-25「什么都没改却发了写请求」）。原生下拉选回同一项一般不发 change，键盘、辅助工具、脚本发了照样不写。
+            if (next === model) return;
+            commit({ model: next, reasoningEffort: keptEffort });
+          }}
           className={inline ? "absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0" : `max-w-[180px] ${field}`}
         >
           <option value="">未指定模型</option>

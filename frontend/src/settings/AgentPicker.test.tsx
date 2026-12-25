@@ -137,6 +137,16 @@ describe("选择器列的是启用池", () => {
     expect(modelOptions()).toEqual(["", ...ENABLED.map(Q)]);
   });
 
+  it("选的就是眼前这一个：不发 PUT /settings/agent；换一个照发（NOWRITE）", async () => {
+    const calls = await renderPicker();
+    const select = screen.getByLabelText("这本书用哪个模型");
+    fireEvent.change(select, { target: { value: Q("gpt-4o-mini") } });
+    await Promise.resolve();
+    expect(calls.filter((call) => call.url.endsWith("/settings/agent"))).toHaveLength(0);
+    fireEvent.change(select, { target: { value: Q("o3") } });
+    await waitFor(() => expect(lastAgentBody(calls)).toEqual({ model: Q("o3"), reasoningEffort: "medium" }));
+  });
+
   it("落库的模型现在用不了时，标的是**后端那句话**——不替作者换一个", async () => {
     /*
       「顺手挑一个能用的」会让这本书在作者毫不知情的情况下换掉模型，而他下一次打开

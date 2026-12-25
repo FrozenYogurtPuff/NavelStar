@@ -281,6 +281,185 @@ describe("写入链 · 合并器", () => {
 });
 
 /**
+ * 什么都没改就不发（NOWRITE，作者 12-25）：打了一个字又删掉、点开一格原样离开，合并器里那一笔套到已确认值上一样——~~照发一笔和书里一模一样的~~，
+ * 后端那一下是改书（打「当天第一次改动前」的点、记今日起点）。判据在轮到它那一刻：已确认值是前面几笔落定以后的那一份。
+ */
+describe("写入链 · 什么都没改就不发", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function drain(queue: WriteQueue) {
+    await act(async () => {
+      queue.flush();
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+  }
+  /** 槽里是一格一格的字（下标 = 格），`confirm` 换掉改到的那一格、交回新的一份（同 session 里打字那几格）。 */
+  function typeInto(slot: ReturnType<typeof slotOf>["slot"], sent: string[], cell: number, text: string) {
+    slot.patch<{ text: string }>({
+      key: `cell:${cell}`,
+      merge: () => ({ text }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return ok();
+      },
+      confirm: (held, merged) => held.map((one, index) => (index === cell ? merged.text : one)),
+      describe: { scope: "设定卡", action: "update" },
+    });
+  }
+
+  it("打一个字又删回原样：一笔都不发，顶栏回到已保存", async () => {
+    const { queue, status } = harness();
+    const { slot } = slotOf(queue, ["青绫纸", "北衙"]);
+    const sent: string[] = [];
+    typeInto(slot, sent, 0, "青绫纸啊");
+    typeInto(slot, sent, 0, "青绫纸");
+    await drain(queue);
+    expect(sent).toEqual([]);
+    expect(status.at(-1)).toBe("saved");
+    expect(queue.unsaved()).toBe(false);
+  });
+
+  it("改了照发；先存上「啊」再删回去，第二笔比的是存上之后那一份，照发", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["青绫纸", "北衙"]);
+    const sent: string[] = [];
+    typeInto(slot, sent, 0, "青绫纸啊");
+    await drain(queue);
+    typeInto(slot, sent, 0, "青绫纸");
+    await drain(queue);
+    expect(sent).toEqual(["青绫纸啊", "青绫纸"]);
+  });
+
+  it("`confirm` 原样交回同一个引用（这一格的已确认值不在槽里）：判不了，照发", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["青绫纸"]);
+    const sent: string[] = [];
+    slot.patch<{ text: string }>({
+      key: "template",
+      merge: () => ({ text: "模板" }),
+      send: async (merged) => {
+        sent.push(merged.text);
+        return ok();
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡分类", action: "update" },
+    });
+    await drain(queue);
+    expect(sent).toEqual(["模板"]);
+  });
+
+  it("上一笔回包丢了（`MAYBE_WRITTEN`，回滚那一种）之后打回原样：照发——接书落地之前已确认值还是写之前那一份，不发就是屏幕旧字、库里新字", async () => {
+    const { queue } = harness();
+    const { slot, local } = slotOf(queue, ["青绫纸"]);
+    const sent: string[] = [];
+    const answers: WriteResult[] = [fail("invalid_response", "读不懂回包"), ok(), ok()];
+    const type = (text: string) => {
+      local.current = [text];
+      slot.patch<{ text: string }>({
+        key: "cell:0",
+        merge: () => ({ text }),
+        send: async (merged) => {
+          sent.push(merged.text);
+          return answers.shift()!;
+        },
+        confirm: (held, merged) => held.map((one, index) => (index === 0 ? merged.text : one)),
+        describe: { scope: "设定卡", action: "update" },
+      });
+    };
+    type("青绫纸啊");
+    await drain(queue);
+    // 回滚了：屏幕回到「青绫纸」，可库里多半已经是「青绫纸啊」。
+    expect(local.current).toEqual(["青绫纸"]);
+    // 接书落地之前作者把这一格打回「青绫纸」（打一个字再删掉）：照发，库里那一份才回得来。
+    type("青绫纸啊");
+    type("青绫纸");
+    await drain(queue);
+    expect(sent).toEqual(["青绫纸啊", "青绫纸"]);
+    // 这一笔成了：已确认值又可信了，再打回原样就不发。
+    type("青绫纸啊");
+    type("青绫纸");
+    await drain(queue);
+    expect(sent).toEqual(["青绫纸啊", "青绫纸"]);
+  });
+
+  it("接书（`rebase`）把已确认值换成库里那一份以后：又照值比，打回库里那一份不发", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["青绫纸"]);
+    const sent: string[] = [];
+    const answers: WriteResult[] = [fail("invalid_response", "读不懂回包"), ok()];
+    const type = (text: string) =>
+      slot.patch<{ text: string }>({
+        key: "cell:0",
+        merge: () => ({ text }),
+        send: async (merged) => {
+          sent.push(merged.text);
+          return answers.shift()!;
+        },
+        confirm: (held, merged) => held.map((one, index) => (index === 0 ? merged.text : one)),
+        describe: { scope: "设定卡", action: "update" },
+      });
+    type("青绫纸啊");
+    await drain(queue);
+    slot.rebase(["青绫纸啊"]);
+    type("青绫纸");
+    type("青绫纸啊");
+    await drain(queue);
+    expect(sent).toEqual(["青绫纸啊"]);
+  });
+
+  it("keep 失败、等着重发的时候打回原样：照发（这一槽压着 keep 失败，已确认值不可信）", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["青绫纸"]);
+    const sent: string[] = [];
+    const answers: WriteResult[] = [fail("unreachable"), ok()];
+    const type = (text: string) =>
+      slot.patch<{ text: string }>({
+        key: "cell:0",
+        merge: () => ({ text }),
+        send: async (merged) => {
+          sent.push(merged.text);
+          return answers.shift()!;
+        },
+        confirm: (held, merged) => held.map((one, index) => (index === 0 ? merged.text : one)),
+        describe: { scope: "设定卡", action: "update" },
+        failureMode: "keep",
+      });
+    type("青绫纸啊");
+    await drain(queue);
+    expect(sent).toEqual(["青绫纸啊"]);
+    // 没存上，留在合并器里等重发；这时作者把它打回原样。
+    type("青绫纸");
+    await drain(queue);
+    expect(sent).toEqual(["青绫纸啊", "青绫纸"]);
+    expect(queue.unsaved()).toBe(false);
+  });
+
+  it("给了 `noChange` 就照它判（笔记：`confirm` 顺手换最后修改时间，只比正文）", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["正文"]);
+    const sent: string[] = [];
+    const typeNote = (text: string) =>
+      slot.patch<{ text: string }>({
+        key: "note",
+        merge: () => ({ text }),
+        send: async (merged) => {
+          sent.push(merged.text);
+          return ok();
+        },
+        confirm: (held, merged) => [merged.text, new Date().toISOString()],
+        noChange: (held, merged) => held[0] === merged.text,
+        describe: { scope: "笔记", action: "update" },
+      });
+    typeNote("正文");
+    await drain(queue);
+    typeNote("正文改了");
+    await drain(queue);
+    expect(sent).toEqual(["正文改了"]);
+  });
+});
+
+/**
  * `settle()`：推出去，并且等它落定（145-FE）。
  *
  * 发起协作之前靠它：工具读的是包，包里还不是屏幕上的样子就不该问。这一节问的是它交回的那个承诺

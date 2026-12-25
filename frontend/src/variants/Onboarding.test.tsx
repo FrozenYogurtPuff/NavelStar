@@ -93,6 +93,33 @@ describe("空包开工引导", () => {
   });
 
   /**
+   * 点开书名、一个字不改，回车 / 点去别处 / 前后多打几个空格都不发（NOWRITE，作者 12-25）：~~照样发一笔 `PATCH /work`~~——后端那一下是改书，打「当天第一次
+   * 改动前」的点、记今日起点。改了名照旧发（上一条）。
+   */
+  it("书名没变：回车、失焦、只多了首尾空格都不发 PATCH /work", async () => {
+    const session = openEmpty("plan");
+    fireEvent.click(screen.getByRole("button", { name: "给作品起名" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "作品名" }), { target: { value: "青绫记" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "作品名" }), { key: "Enter" });
+    await settleWrites();
+    expect(requestsTo("/work")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "给作品起名" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "作品名" }), { key: "Enter" });
+    await settleWrites();
+    fireEvent.click(screen.getByRole("button", { name: "给作品起名" }));
+    fireEvent.blur(screen.getByRole("textbox", { name: "作品名" }));
+    await settleWrites();
+    fireEvent.click(screen.getByRole("button", { name: "给作品起名" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "作品名" }), { target: { value: "  青绫记 " } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "作品名" }), { key: "Enter" });
+    await settleWrites();
+
+    expect(requestsTo("/work")).toHaveLength(1);
+    expect(session().planWork.title).toBe("青绫记");
+  });
+
+  /**
    * AC3。两半缺一不可：建出来的线要发得出去，**并且当场就是选中的那一条**。
    * 不切过去的话，作者建完一条线，屏幕上什么都没变——和没建是同一个样子。
    */
