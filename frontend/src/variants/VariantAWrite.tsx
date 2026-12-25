@@ -2612,7 +2612,11 @@ function CurrentStoryTimePicker({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="relative flex justify-end">
+    <div ref={rootRef} className="relative flex min-w-0 max-w-full justify-end">
+      {/*
+        宽度限在右边那一栏里（`max-w-full`，NOWRITE）：时间点名长了在这一行里截短（下面那一格本来就是 `truncate`）。~~按内容撑开~~：靠右排的一竖列里它比那一栏宽，
+        就往左溢出去，盖住章名那一行的字数和「今日」（e2e today-words 长时间点名那一条）。
+      */}
       {/*
         章节抬头右边第二行（作者 11-15，`HEADER_LINE`）：◷ + 时间点名 + 「本轮」「N 处冲突」小签 + 下拉箭头，不带边框，点了出那张时间点设置（内容没动）。
         ~~带边框、金边的那一颗~~。
@@ -2621,7 +2625,7 @@ function CurrentStoryTimePicker({
         6px + 这里 2px），**绝对定位、不占位**：三颗箭头的位置和没有它时一像素不差，它伸进抬头右边那 40px 留白里（`px-10`）。换位置那种排法三样排成一行、没有
         对齐可言，它照常跟在后面占位（不然压到右边那一样上）。
       */}
-      <div className="relative flex min-w-0 items-center">
+      <div className="relative flex min-w-0 max-w-full items-center">
         <button
           type="button"
           aria-label={`当前故事时间：${time.title}`}
@@ -3159,6 +3163,17 @@ function CollabTab({
       不再问后端——问回来的那一份会把标签上记着的盖掉。没有记录（第一次开、标签页上线前的书）照旧问，读回来改那个协作标签。
     */
     if (tabsApi?.fromRecord === true) {
+      /*
+        照记录摆回来的那一处就是上次写出去的那一处（NOWRITE，作者 12-25）：算写过了，摆好以后不再写一遍——~~`writtenOpen` 空着~~，每刷新一次就发一笔
+        `PUT /agent/open-thread`、写回同一处。刷新不是切换；之后作者真切了（或者记着的那一条没了、回到主页）照旧写。
+      */
+      const recorded = ownTabRef.current === null ? null : collabTarget(ownTabRef.current);
+      if (recorded !== null) {
+        writtenOpen.current =
+          recorded.kind === "thread"
+            ? { kind: "thread", threadId: recorded.threadId }
+            : { kind: recorded.kind === "home" ? "list" : "new", threadId: null };
+      }
       setRestoredOpen(true);
       if (!recordCheck) return;
       /*
@@ -7953,7 +7968,14 @@ export function WriteSurface() {
             （`headerFolded`，作者 11-19 互换不变样）：够宽时章名很长照旧是章名截断、右边那块不动——那是作者一直看到的样子。
           */}
           <div ref={setHeaderRow} data-chapter-header-row="" className={`flex items-start justify-between gap-x-5 gap-y-3 ${headerFolded ? "flex-wrap" : ""}`}>
-            <div>
+            {/*
+              左边这一块排成两列（NOWRITE，CONTROL 12-25 定）：第一列面包屑、章名那一行，第二列只放「今日」、和章名那一行基线对齐。「今日」出现 / 消失 / 跨过 0
+              时第一列不变宽，「N 字」留在原来的右边缘不挪；第二列真占宽度，从右边那三行剩下的里面出（右栏 `min-w-0 flex-1`，自己截短），不盖住右栏。
+              ~~「今日」跟在「N 字」后面~~：字数那一组贴在第一列右边缘，「今日」一加就把「N 字」往左推一截。折行时（`headerFolded`）照旧跟在「N 字」后面。
+              这一块、第一列都能缩（`min-w-0`、`minmax(0,auto)`）：章名长了截短（`truncate`）、右边那三行至少留 12rem 自己截短。~~不能缩~~：这一块最窄只到章名
+              一行的全长，长章名把字数挤出抬头、右边那三行挤到 0 宽往左溢出来盖住章名（NOWRITE e2e 长章名那一条量出来的）。
+            */}
+            <div data-chapter-header-main="" className={headerFolded ? "min-w-0" : "grid min-w-0 grid-cols-[minmax(0,auto)_auto] items-baseline"}>
               {/*
                 卷名和「第X章」**一行**（作者 2026-09-19：「卷一·xx 第X章 可以合并成
                 一行」）。~~2026-09-09 那一版拆成三行：卷名 / 第X章 / 章名，13 → 15 → 31
@@ -7974,7 +7996,7 @@ export function WriteSurface() {
                 是「卷一 · 青绫 · 第章」，或者一根挂在半空的点。两截各自成段（不是拼成
                 一个字符串），判据才分得开「卷名」和「号」这两样。
               */}
-              <div className="flex items-center gap-2 text-[13px] text-(color:--c-978c82)">
+              <div className="col-start-1 flex items-center gap-2 text-[13px] text-(color:--c-978c82)">
                 {/*
                   没有卷的那一支：印「未分卷」，**不是印一个空的**（作者 2026-09-20：
                   「未分卷的话应该显示 未分卷·第1章」）。空的时候画出来是
@@ -8001,7 +8023,7 @@ export function WriteSurface() {
                 {/* 章节状态（CHAPTERSTATE）：这一行末尾一颗，点开改；预览提议、看历史修改时不给（那时看的不是作者自己的稿子）。 */}
                 {!previewing && <ChapterStatusPicker chapter={chapter} />}
               </div>
-              <div className="mt-0.5 flex items-baseline justify-between gap-5">
+              <div className="col-start-1 row-start-2 mt-0.5 flex min-w-0 items-baseline justify-between gap-5">
                 {/*
                   h1 里只剩名字。名字是空的（标题就写着「第一章」，后面什么都没有）
                   时印一句占位的话：一块 ~~31px~~ 26px 高的空白看不出是「还没起名」还是「这里
@@ -8092,10 +8114,12 @@ export function WriteSurface() {
                   <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-(color:--c-9b9086)">
                     {manuscriptCharacterCount(text, 0, text.length)} 字
                   </span>
-                  {/* 今天写了多少字（CHAPTERSTATE 第 2 节）：这本书今天正文净多了多少，没动过不画。预览提议时不给（那时看的不是作者自己的稿子）。 */}
-                  {!previewing && <TodayWords />}
+                  {/* 今天写了多少字（CHAPTERSTATE 第 2 节）：这本书今天正文净多了多少，没动过、净增 0 不画。预览提议时不给（那时看的不是作者自己的稿子）。折行时跟在这里。 */}
+                  {!previewing && headerFolded && <TodayWords />}
                 </span>
               </div>
+              {/* 不折行：单独一列（见上面这一块的头）。 */}
+              {!previewing && !headerFolded && <TodayWords className="col-start-2 row-start-2 ml-3" />}
             </div>
             {/*
               右边三行（作者 11-15，单子 order-chapter-header-three-lines）：从上到下故事线节点（`ChapterPlanNodes`，一个都没对应就不画）、时间点
@@ -8111,7 +8135,7 @@ export function WriteSurface() {
             <div
               data-chapter-header-meta=""
               data-chapter-header-folded={headerFolded ? "" : undefined}
-              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-0.5"}
+              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-48 flex-1 flex-col items-end gap-0.5"}
             >
               <ChapterPlanNodes chapterId={chapter.id} />
               <CurrentStoryTimePicker time={time} derived={derived} rowLayout={headerFolded} />

@@ -12,10 +12,11 @@ afterEach(() => {
 });
 
 describe("说法", () => {
-  it("正数带 +、负数带 -、千分位", () => {
+  it("正数带 +、负数带 -、千分位；0 不显示", () => {
     expect(todayWordsLabel(1234)).toBe("今日 +1,234");
     expect(todayWordsLabel(-56)).toBe("今日 -56");
-    expect(todayWordsLabel(0)).toBe("今日 0");
+    // ~~「今日 0」~~：净增是 0 那一格不画（NOWRITE 12-25）。
+    expect(todayWordsLabel(0)).toBeNull();
   });
 
   it("本地日历的今天、离下一个零点", () => {
