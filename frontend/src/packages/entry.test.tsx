@@ -676,11 +676,12 @@ describe("切换作品：切完之后屏幕上得是另一部", () => {
  * 「generation」「mismatch」这类词；③**本地状态回滚到已确认值**——不然作者眼前留着
  * 一个磁盘上根本不存在的标题，而他以为存下去了。
  *
- * 拿设定卡的标题做主语是有理由的：`writeQueue` 里只有正文和节拍用 `"keep"`，**每一
- * 笔卡片写入都是 `"rollback"`**，回滚这一半只有在卡片上才验得到。
+ * ~~拿设定卡的标题做主语是有理由的：`writeQueue` 里只有正文和节拍用 `"keep"`，**每一
+ * 笔卡片写入都是 `"rollback"`**~~——打字的格子 11-03 起都是 keep（D-3），卡名 NOWRITE 返工 3（12-25）起也走合并器、存不上留在屏幕上。
+ * 回滚这一半拿**换分类**来验：卡上那一格换分类照旧立刻发、失败回滚（`updateConcept` 的 `type` 那一半）。
  */
 describe("别的地方切过包了", () => {
-  it("那一笔被 409 拦下：说人话，而且标题退回已确认的那一个", async () => {
+  it("那一笔被 409 拦下：说人话，而且分类退回已确认的那一个", async () => {
     const { calls } = stubTransfer({
       onPatch: () =>
         json(409, {
@@ -694,10 +695,10 @@ describe("别的地方切过包了", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("设定标题")).toHaveValue("导进来的那个人"),
     );
+    const confirmedType = (screen.getByLabelText("分类") as HTMLInputElement).value;
 
-    fireEvent.change(screen.getByLabelText("设定标题"), {
-      target: { value: "沈砚之" },
-    });
+    fireEvent.change(screen.getByLabelText("分类"), { target: { value: "另起的分类" } });
+    fireEvent.keyDown(screen.getByLabelText("分类"), { key: "Enter" });
 
     // ① 那句中文到了作者眼前。
     const alert = await screen.findByRole("alert");
@@ -712,11 +713,9 @@ describe("别的地方切过包了", () => {
     expect(words.toLowerCase()).not.toContain("mismatch");
     expect(words).not.toContain(PACKAGE_GENERATION_HEADER);
 
-    // ③ 标题退回已确认的那一个。留着「沈砚之」的话，作者眼前是一个磁盘上根本不存在
-    //    的标题，而横幅只说「这一笔没写下去」——他会以为再按一下就好了。
-    await waitFor(() =>
-      expect(screen.getByLabelText("设定标题")).toHaveValue("导进来的那个人"),
-    );
+    // ③ 分类退回已确认的那一个。留着「另起的分类」的话，作者眼前是一个磁盘上根本不存在
+    //    的分类，而横幅只说「这一笔没写下去」——他会以为再按一下就好了。
+    await waitFor(() => expect(screen.getByLabelText("分类")).toHaveValue(confirmedType));
 
     // ④ 这一笔确实把代次带上去了——不带的话后端根本拦不住它。
     const patched = calls.filter((call) => call.method === "PATCH");

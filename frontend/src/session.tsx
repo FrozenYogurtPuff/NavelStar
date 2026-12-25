@@ -148,6 +148,7 @@ import {
   type Structure,
 } from "./manuscriptStructure";
 import {
+  sameValue,
   useWriteQueue,
   type BaseCells,
   type BaseCheck,
@@ -209,6 +210,7 @@ import {
   timeSiblings,
   withSiblingOrder,
   withTimeOrderApplied,
+  versionAt,
   type StoryTime,
 } from "./model";
 import type { LiveApplied, LiveFace, LivePlace, LiveTarget } from "./liveTarget";
@@ -1771,9 +1773,9 @@ export type Session = {
    * 别名（~~/ 称谓~~，10-06 删了）这一格 —— **走合并器**，和卡片正文（`writeCardText`）同一条路，不走
    * `updateConcept`。
    *
-   * ~~设计稿 §4.3 说「两者本来就走 `cards.patch`（合并器）」~~ —— 那句是错的：全仓一处
+   * ~~设计稿 §4.3 说「两者本来就走 `cards.patch`（合并器）」~~ —— 那句当时是错的：那时全仓一处
    * `cards.patch` 调用都没有，`updateConcept` / `updateRelation` 走的是 `cards.write`（立即
-   * 发，卡名是一个字一次 PATCH）。所以这里没有按设计稿把那两个方法放宽，而是照真正的先例
+   * 发，~~卡名是一个字一次 PATCH~~——NOWRITE 返工 3 起卡名那一半也走合并器了，见 `updateConcept`；换分类、关系卡那几格照旧立即发）。所以这里没有按设计稿把那两个方法放宽，而是照真正的先例
    * （`writeCardText`）另开两个。
    *
    * **一个字段只许有一条写路。** 两条路并存时：作者打了一半别名（那一笔压在合并器里），
@@ -4828,6 +4830,20 @@ function SessionState({
      * 那几张卡就真的颠倒了。没确认任何一张时卡那一槽什么都不动，和原来那一笔 `timeSlot.write` 一样。
      */
     queue.write({
+      /*
+        挪到原处就不发（NOWRITE 返工 2，`QueueWriteJob.unchanged`）：轮到它时照时间轴那一槽的已确认值算，这一挪放上去哪一个时间点的父级、位置都不变，而且没有要对调的卡。
+        判在轮到它那一刻：前一笔挪走还在路上、这一笔挪回来，那时已确认值已经是挪走以后那一份，照发。
+      */
+      unchanged: () => {
+        if (confirming.size > 0) return false;
+        const at = new Map<string, { parentId: string | null; position: number }>();
+        orderedSiblingIds.forEach((nodeId, position) => at.set(nodeId, { parentId: targetParentId, position }));
+        vacatedIds.forEach((nodeId, position) => at.set(nodeId, { parentId: oldParentId, position }));
+        return peekConfirmed(timeSlot).every((item) => {
+          const place = at.get(item.id);
+          return place === undefined || (item.parentId === place.parentId && item.position === place.position);
+        });
+      },
       send: async () => {
         let result = await put();
         /*
@@ -5121,6 +5137,8 @@ function SessionState({
         return result;
       },
       confirm: (held) => held,
+      // 和存好的那一份一样就不发（NOWRITE 返工 2）：已确认值不在卡片那一槽里（`confirm` 原样交回），在 `confirmedCategoriesRef`（存上了、撞上 409 时都跟着换）。
+      noChange: (_held, merged) => confirmedCategoriesRef.current.get(id)?.template === merged.template,
       baseCheck: categoryBase<{ template: string }>(id, () => ["template"], `${categoryKindWord(category.kind)}分类「${category.name}」的模板`),
       describe: { scope: "设定卡分类", subject: category.name, action: "update" },
     });
@@ -5144,6 +5162,8 @@ function SessionState({
         return result;
       },
       confirm: (held) => held,
+      // 和存好的那一份一样就不发（NOWRITE 返工 2）：已确认值不在卡片那一槽里（`confirm` 原样交回），在 `confirmedCategoriesRef`（存上了、撞上 409 时都跟着换）。
+      noChange: (_held, merged) => confirmedCategoriesRef.current.get(id)?.description === merged.description,
       baseCheck: categoryBase<{ description: string }>(id, () => ["description"], `${categoryKindWord(category.kind)}分类「${category.name}」的说明`),
       describe: { scope: "设定卡分类", subject: category.name, action: "update" },
     });
@@ -5179,6 +5199,8 @@ function SessionState({
     if (next.some((field) => before.some((old) => old.id === field.id && old.type !== field.type))) {
       return refuse("字段的类型不能直接改：删掉这个字段再加一个新的。");
     }
+    // 字段表和屏幕上这一份一样：不发（NOWRITE 返工 2，同 `setStoryLineFields`）。分类那几格的已确认值不在卡片那一槽里，写入链那一道判不了，在这里和屏幕比。
+    if (sameValue(next, before)) return undefined;
     const askDrop = options?.askDrop;
     /** 这一笔带不带「一起清掉」：调用方确认过了一开始就带；`askDrop` 那一路后端 409、作者在框上点了「一起清掉」以后才带。 */
     let dropping = options?.dropValues === true;
@@ -5516,20 +5538,43 @@ function SessionState({
         card.id === id ? carry({ ...card, ...patch }) : card,
       ),
     );
+    /*
+      卡名是打字：走合并器，停手再发（NOWRITE 返工 3，同别名 `writeCardAliases`、卷名 / 节拍名）。~~每打一下立刻发一笔~~：全书唯一一个这样的打字格子，打一个字再删掉
+      是两笔真改（先存成「北衙啊」再改回「北衙」）、各打一次写书的点。存不上字留在屏幕上、等重试（D-3）。名字清空那一刻同从前：停手时存的是空串（后端照收），
+      清空再接着打并成一笔、不报错。底稿那一格（`:title`）和换分类那一格分开，改名、换分类不互相顶掉。
+    */
+    if (patch.title !== undefined) {
+      const title = patch.title;
+      cards.patch<{ title: string }>({
+        failureMode: "keep",
+        key: `concept:${id}:title`,
+        merge: () => ({ title }),
+        send: (merged, base) => patchConcept(id, base === undefined ? merged : { ...merged, base: { title: String(base.title ?? "") } }),
+        baseCheck: cardBase<{ title: string }>({ kind: "concept", id, cell: `card:concept:${id}:title`, label: `${cardWord("concept", id)}的名字`, keys: () => ["title"] }),
+        confirm: (held, merged) => confirmedWithCard(held, "concept", id, (card) => ({ ...card, ...merged })),
+        describe: { scope: "设定卡", subject: cardLabel("concept", id), action: "update" },
+      });
+    }
+    if (patch.type === undefined) return;
+    // 换分类那一半立刻发（同从前）。先把压着的那一笔改名推出去：两笔的先后才是作者动作的先后。
+    queue.flush();
+    const typed = { type: patch.type };
     cards.write({
+      // 改一格 / 换位置：套上去和书里一样（选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       // 换了分类：后端可能顺手加了新分类、删了旧分类（自动跟着卡走），落定后读回清单。
-      send: (base) => withCategoryRead(patchConcept(id, base === undefined ? patch : { ...patch, base }), patch.type !== undefined),
+      send: (base) => withCategoryRead(patchConcept(id, base === undefined ? typed : { ...typed, base }), true),
       baseCheck: cardBase<undefined>({
         kind: "concept",
         id,
         cell: `card:concept:${id}`,
         label: cardWord("concept", id),
-        keys: () => sentKeys(["title", "type"])(patch),
+        keys: () => ["type"],
       }),
       confirm: (held) => ({
         ...held,
         concepts: held.concepts.map((card) =>
-          card.id === id ? carry({ ...card, ...patch }) : card,
+          card.id === id ? carry({ ...card, ...typed }) : card,
         ),
       }),
       describe: {
@@ -5733,6 +5778,8 @@ function SessionState({
       ),
     );
     cards.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: (base) => withCategoryRead(patchRelation(id, base === undefined ? patch : { ...patch, base }), patch.type !== undefined),
       baseCheck: cardBase<undefined>({
         kind: "relation",
@@ -6813,6 +6860,8 @@ function SessionState({
     if (!storyLinesRef.current.some((line) => line.id === targetLineId)) return refuse("这条故事线已经不在了");
     setStoryLines(storyLinesRef.current.map((line) => (line.id === targetLineId ? { ...line, title } : line)));
     storyLineSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: (base) => updateStoryLineWrite(targetLineId, base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
       baseCheck: rowBase<StoryLine, undefined>({
         cell: `storyLine:${targetLineId}`,
@@ -6886,6 +6935,8 @@ function SessionState({
       return refuse("字段的类型不能直接改：删掉这个字段再加一个新的。");
     }
     const dropValues = options?.dropValues === true;
+    // 字段表和屏幕上这一份一样（打开字段编辑什么都没改就点了确定）：不发（NOWRITE 返工 2）。按下这一刻和屏幕上比——前一笔还在路上时屏幕已经是那一笔的样子，挪回去照样不一样、照发。
+    if (sameValue(next, before)) return undefined;
     queue.flush();
     const nextLines = storyLinesRef.current.map((one) => (one.id === targetLineId ? { ...one, fields: next } : one));
     setStoryLines(nextLines);
@@ -6951,6 +7002,8 @@ function SessionState({
     queue.flush();
     setStoryLines(reorderById(storyLinesRef.current, order));
     storyLineSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () => reorderStoryLinesWrite({ lineIds: order }),
       confirm: (held) => reorderById(held, order),
       describe: { scope: "故事线", subject: moved?.title ?? "故事线顺序", action: "move" },
@@ -6981,6 +7034,8 @@ function SessionState({
     if (!volumesRef.current.some((volume) => volume.id === targetVolumeId)) return refuse("这一卷已经不在了");
     setVolumes(volumesRef.current.map((volume) => (volume.id === targetVolumeId ? { ...volume, title } : volume)));
     volumeSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: (base) => updateVolumeWrite(targetVolumeId, base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
       baseCheck: rowBase<Volume, undefined>({
         cell: `volumeTitle:${targetVolumeId}`,
@@ -7001,6 +7056,8 @@ function SessionState({
     queue.flush();
     setVolumes(reorderById(volumesRef.current, order));
     volumeSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () => reorderVolumesWrite({ volumeIds: order }),
       confirm: (held) => reorderById(held, order),
       describe: { scope: "卷章", subject: moved?.title ?? "卷的顺序", action: "move" },
@@ -7189,6 +7246,8 @@ function SessionState({
     setChapters(apply(current));
     const first = current.find((chapter) => chapter.id === ids[0]);
     chapterSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () => setChapterStatusesWrite({ statuses: ids.map((chapterId) => ({ chapterId, status: statuses.get(chapterId) ?? "draft" })) }),
       confirm: (held) => apply(held),
       describe: { scope: "卷章", subject: ids.length === 1 ? first?.title ?? "" : `${ids.length} 章`, action: "update" },
@@ -7226,6 +7285,8 @@ function SessionState({
     const order = [...orderedSiblingIds];
     setChapters(relocateChapterIn(chaptersRef.current, targetChapterId, volumeId, order));
     chapterSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () =>
         relocateChapterWrite(targetChapterId, { volumeId, orderedSiblingIds: order }),
       confirm: (held) => relocateChapterIn(held, targetChapterId, volumeId, order),
@@ -7463,6 +7524,8 @@ function SessionState({
      */
     const nodeIds = siblingOrder(moved, target.lineId, target.parentId);
     planSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () =>
         reorderPlanNodes(target.lineId, {
           parentId: target.parentId,
@@ -7506,6 +7569,8 @@ function SessionState({
     queue.flush();
     setPlanNodes(moved);
     planSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () => movePlanNodeWrite(targetNodeId, { lineId: target.lineId, parentId: target.parentId, afterId: target.afterId }),
       // 已确认值照同一个说法挪一遍；挪不了（已确认那一份里目标已经不成立）就照原样——那种时候服务端也会拒，这一笔本来就要回滚。
       confirm: (held) => relocatePlanNode(held, targetNodeId, target) ?? held,
@@ -8332,6 +8397,8 @@ function SessionState({
     change: (beat: Beat) => Beat,
   ) => {
     beatSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: (base) => patchBeatWrite(beatId, base === undefined ? body : { ...body, base }),
       // 范围不收底稿（整组那几笔归第 5 批，CONTROL 11-25）：只带名字 / 颜色 / 末尾跟着。
       baseCheck: beatBase<undefined>(beatId, () => sentKeys(["title", "color", "tailFollowing"])(body)),
@@ -8432,6 +8499,8 @@ function SessionState({
     queue.flush();
     setMaterials(byId(materialsRef.current));
     materialSlot.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: () => reorderMaterialsWrite({ materialIds: order }),
       confirm: (held) => byId(held),
       describe: { scope: "参考资料", subject: moved?.title ?? "参考资料的顺序", action: "move" },
@@ -8873,6 +8942,17 @@ function SessionState({
                 },
               },
         ),
+      /*
+        和书里那一份一样就不发（NOWRITE 返工 3）：那一刻有自己那一版就比它；**那一刻原来没有自己那一版**就比那一刻生效的那一份（接着用前面那一版，`versionAt`）——
+        照 `confirm` 套出来多一份版本、照值比永远是「改了」，打一个字再删掉就凭空多存一份和前面一模一样的版本（e2e look-only 关系卡那一组量出来的）。
+      */
+      noChange: (held, merged) => {
+        const card = (kind === "concept" ? held.concepts : held.relations).find((one) => one.id === id);
+        if (card === undefined) return false;
+        if (merged.timePointId === null) return card.description === merged.text;
+        if (merged.timePointId in card.snapshots) return card.snapshots[merged.timePointId] === merged.text;
+        return versionAt({ ...workRef.current, timeNodes: timeNodesRef.current }, card, merged.timePointId).text === merged.text;
+      },
       describe: {
         scope: cardScope(kind),
         subject: cardLabel(kind, id),
@@ -9070,6 +9150,8 @@ function SessionState({
     queue.flush();
     patchCard(kind, id, (card) => ({ ...card, ...patch }));
     cards.write({
+      // 改一格 / 换位置：套上去和书里一样（拖到原处、选回原来那一个）就不发（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）。
+      unlessUnchanged: true,
       send: (base) => patchCardExistence(kind, id, base === undefined ? patch : { ...patch, base }),
       baseCheck: cardBase<undefined>({
         kind,
@@ -12388,6 +12470,8 @@ function SessionState({
         queue.flush();
         setBeats(targetChapterId, reorder(beatsByChapterRef.current[targetChapterId] ?? []));
         beatSlot.write({
+          // 排成和书里一样的顺序（拖到原处）就不发（NOWRITE 返工 2）。
+          unlessUnchanged: true,
           send: () => reorderBeatsWrite(targetChapterId, { beatIds: order }),
           confirm: (held) => ({
             ...held,

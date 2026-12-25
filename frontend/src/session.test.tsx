@@ -667,7 +667,11 @@ describe("SessionProvider · 卡片的写入真的发出去了", () => {
   it("patches only the fields the author changed", async () => {
     const spy = recorder();
     const session = liveHeld(work);
-    act(() => session().updateConcept("k1", { title: "沈砚（改）" }));
+    // 卡名是打字、走合并器（NOWRITE 返工 3）：停手 / 失焦才发，这里替它失焦一下。
+    act(() => {
+      session().updateConcept("k1", { title: "沈砚（改）" });
+      session().flushCardWrites();
+    });
     await settleWrites();
 
     const patch = traffic(spy).find((call) => call.method === "PATCH");

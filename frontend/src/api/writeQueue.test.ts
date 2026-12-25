@@ -460,6 +460,95 @@ describe("写入链 · 什么都没改就不发", () => {
 });
 
 /**
+ * 立刻发的那一路「和书里一样就不发」（NOWRITE 返工 2，`SlotWriteJob.unlessUnchanged`）：要主动开；判在轮到它那一刻，不在按下那一刻。
+ */
+describe("写入链 · 立刻发的那一路：开了 unlessUnchanged，和书里一样就不发", () => {
+  /** 槽里是一串顺序（下标 0 的那一个在最前），`confirm` 交回新排好的那一份。 */
+  function order(slot: ReturnType<typeof slotOf>["slot"], sent: string[], next: string[], answer: () => Promise<WriteResult> = async () => ok(), settled?: () => void) {
+    slot.write({
+      unlessUnchanged: true,
+      send: async () => {
+        sent.push(next.join(""));
+        return answer();
+      },
+      confirm: () => [...next],
+      describe: { scope: "卷章", action: "reorder" },
+      ...(settled === undefined ? {} : { settled }),
+    });
+  }
+
+  it("排成和书里一样的顺序：不发，settled 照样调到、顶栏回到已保存", async () => {
+    const { queue, status } = harness();
+    const { slot } = slotOf(queue, ["甲", "乙"]);
+    const sent: string[] = [];
+    const settled = vi.fn();
+    order(slot, sent, ["甲", "乙"], undefined, settled);
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual([]);
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(status.at(-1)).toBe("saved");
+  });
+
+  it("前一笔把甲挪到后面还在路上、后一笔又挪回原样：两笔都发（判在轮到它那一刻，那时书里已经是挪过的那一份）", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["甲", "乙"]);
+    const sent: string[] = [];
+    let land: (value: WriteResult) => void = () => {};
+    order(slot, sent, ["乙", "甲"], () => new Promise<WriteResult>((resolve) => (land = resolve)));
+    order(slot, sent, ["甲", "乙"]);
+    await act(async () => {
+      for (let turn = 0; turn < 4; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["乙甲"]);
+    await act(async () => {
+      land(ok());
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["乙甲", "甲乙"]);
+  });
+
+  it("不开就照发（新建、删除那几种默认不判）", async () => {
+    const { queue } = harness();
+    const { slot } = slotOf(queue, ["甲", "乙"]);
+    const sent: string[] = [];
+    slot.write({
+      send: async () => {
+        sent.push("照发");
+        return ok();
+      },
+      confirm: (held) => [...held],
+      describe: { scope: "卷章", action: "update" },
+    });
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["照发"]);
+  });
+
+  it("`queue.write` 给了 unchanged：轮到它时交回 true 不发、false 照发", async () => {
+    const { queue } = harness();
+    const sent: string[] = [];
+    for (const same of [true, false]) {
+      queue.write({
+        unchanged: () => same,
+        send: async () => {
+          sent.push(String(same));
+          return ok();
+        },
+        confirm: () => {},
+        describe: { scope: "时间轴", action: "move" },
+      });
+    }
+    await act(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+    expect(sent).toEqual(["false"]);
+  });
+});
+
+/**
  * `settle()`：推出去，并且等它落定（145-FE）。
  *
  * 发起协作之前靠它：工具读的是包，包里还不是屏幕上的样子就不该问。这一节问的是它交回的那个承诺

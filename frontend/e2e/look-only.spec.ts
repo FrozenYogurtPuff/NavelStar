@@ -29,7 +29,7 @@ const test = base.extend<{ world: World }>({
 });
 test.use({ viewport: { width: 1440, height: 900 } });
 
-type Sent = { method: string; path: string };
+type Sent = { method: string; path: string; body: string };
 const WRITE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** 页面发出的请求（写的那几种 + 用来当「后到的信号」的那一次读）。 */
@@ -38,7 +38,7 @@ function watch(page: Page) {
   page.on("request", (request: Request) => {
     const url = new URL(request.url());
     if (!url.pathname.startsWith("/api/")) return;
-    if (WRITE.has(request.method()) || url.searchParams.has("look-only-mark")) sent.push({ method: request.method(), path: url.pathname + url.search });
+    if (WRITE.has(request.method()) || url.searchParams.has("look-only-mark")) sent.push({ method: request.method(), path: url.pathname + url.search, body: (request.postData() ?? "").slice(0, 400) });
   });
   let mark = 0;
   let from = 0;
@@ -71,7 +71,10 @@ async function baseline(world: World): Promise<number | null> {
 /** 这一组做完：写请求只有 `allowed` 那几样，历史一份都没多，起点空，屏幕上没有「今日」。 */
 async function nothingWritten(page: Page, world: World, watcher: ReturnType<typeof watch>, group: string, allowed: readonly string[] = []) {
   const sent = await watcher.drain();
-  expect(sent.map((one) => `${one.method} ${one.path.replace(/\?.*$/, "")}`), `${group}：什么都没改却发了写请求`).toEqual([...allowed]);
+  expect(
+    sent.map((one) => `${one.method} ${one.path.replace(/\?.*$/, "")}`),
+    `${group}：什么都没改却发了写请求（${sent.map((one) => `${one.path} ${one.body}`).join(" | ")}）`,
+  ).toEqual([...allowed]);
   expect(await versions(world), `${group}：多了历史版本`).toEqual([]);
   expect(await baseline(world), `${group}：记了今日起点`).toBeNull();
   await expect(page.locator("[data-today-words]"), `${group}：屏幕上有「今日」`).toHaveCount(0);
@@ -111,6 +114,23 @@ async function touchEveryBox(page: Page, retype = false, skip: RegExp = /对这�
     touched += 1;
   }
   return touched;
+}
+
+/**
+ * 按住 `handle` 往下挪一段、再挪回按下的那一点松手（拖到原处）。`before` 先把那一页打开（把手要在屏幕上）。
+ */
+async function dragBack(page: Page, handle: Locator, before?: () => Promise<void>) {
+  if (before !== undefined) await before();
+  await expect(handle).toBeVisible();
+  const box = (await handle.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 40, { steps: 6 });
+  await page.mouse.move(x, y, { steps: 6 });
+  await page.mouse.up();
+  await page.mouse.move(2, 2);
 }
 
 /** 光标放到正文里 `needle` 那几个字后面（同 `today-words.spec.ts`）。 */
@@ -232,7 +252,26 @@ test("各页打开一遍、打开编辑不改就离开：一个写请求都不�
   await nothingWritten(page, world, watcher, "写作守则点开不改");
 
   // 打一个字再删掉（离开时和打开时一模一样）：同样一笔都不发。~~发一笔和书里一模一样的~~——章纲、计划节点、时间点、参考资料、正文都发过（NOWRITE 勘察）。
-  // 设定卡不在这一组：卡标题每打一下就立刻存一笔（不经合并器），打「啊」那一下是真改了书、删掉那一下又改回来，两笔都是真改（报告里另列）。
+  // 设定卡整页（NOWRITE 返工 3 起卡名也走合并器）：名字、分类、描述、字段；关系卡那一张连同两端之间的值。~~设定卡不在这一组~~：卡名原来每打一下立刻存一笔。
+  await railItem(page, "设定卡").click();
+  for (const name of ["程录事", "北衙"]) {
+    await tree(page).getByRole("button", { name, exact: true }).click();
+    expect(await touchEveryBox(page, true), `设定卡「${name}」：一个输入框都没点到`).toBeGreaterThan(0);
+    await nothingWritten(page, world, watcher, `设定卡「${name}」打一个字再删掉`);
+  }
+  await tree(page).getByRole("button", { name: /^沈砚.*程录事/ }).first().click();
+  expect(await touchEveryBox(page, true), "关系卡：一个输入框都没点到").toBeGreaterThan(0);
+  // 关系卡两端之间那个值（点了才换成输入框，`RelationValueInline`）：打一个字再删掉，回车。
+  // 点开以后是一个叫「关系的值」的输入框，等它拿到焦点再打——~~点了就打~~：焦点还留在描述框里时，最后那一下回车打进了描述（真改了字）。
+  await page.getByRole("button", { name: /^关系的值：.*点击修改$/ }).click();
+  const valueBox = page.getByRole("textbox", { name: "关系的值", exact: true });
+  await expect(valueBox).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type("啊");
+  await page.keyboard.press("Backspace");
+  await valueBox.press("Enter");
+  await expect(valueBox).toHaveCount(0);
+  await nothingWritten(page, world, watcher, "关系卡打一个字再删掉");
   for (const label of ["大纲", "故事线", "时间轴", "参考资料"] as const) {
     await railItem(page, label).click();
     if (label === "参考资料") await tree(page).getByText("唐代巡夜职掌摘录", { exact: true }).first().click();
@@ -247,6 +286,38 @@ test("各页打开一遍、打开编辑不改就离开：一个写请求都不�
   await page.keyboard.press("Backspace");
   await editor(page).evaluate((element) => (element as HTMLElement).blur());
   await nothingWritten(page, world, watcher, "正文打一个字再删掉");
+
+  // 拖到原处 / 选回原来那一个（NOWRITE 返工 2）：按住把手挪开一段、再挪回原来那一点松手；下拉、选择框里点回现在那一项。
+  await dragBack(page, page.getByRole("tree", { name: "故事线大纲" }).locator('[data-drag-handle="n3"]'), async () => {
+    await railItem(page, "故事线").click();
+  });
+  await nothingWritten(page, world, watcher, "大纲里拖节点放回原处");
+  await openChapter(page, "青绫纸");
+  await dragBack(page, page.locator("aside[data-float-rail]").getByRole("button", { name: /^[·▼►] \d+ 名册(?: |$)/ }).getByText("·", { exact: true }));
+  await nothingWritten(page, world, watcher, "章树拖一章放回原处");
+  await railItem(page, "时间轴").click();
+  const timeRow = page.locator('[draggable="true"]').first();
+  await expect(timeRow).toBeVisible();
+  await timeRow.dragTo(timeRow);
+  await nothingWritten(page, world, watcher, "时间轴拖一个时间点放回原处");
+  await openChapter(page, "青绫纸");
+  await page.getByRole("button", { name: "调整节拍「雨停」的正文范围" }).click();
+  await dragBack(page, page.getByRole("slider", { name: "调整节拍「雨停」结束段落" }));
+  await page.getByRole("button", { name: "完成节拍范围调整" }).click();
+  await nothingWritten(page, world, watcher, "节拍边界拖一下放回原处");
+  // 设定卡登场时间：选择框里点回现在那一项（沈砚从「初始」登场）。
+  await railItem(page, "设定卡").click();
+  await tree(page).getByRole("button", { name: "沈砚", exact: true }).click();
+  await page.getByRole("button", { name: "登场时间", exact: true }).click();
+  await page.getByRole("dialog", { name: "从哪一刻起登场" }).getByRole("button", { name: /^选择 初始/ }).click();
+  await expect(page.getByRole("dialog", { name: "从哪一刻起登场" })).toHaveCount(0);
+  await nothingWritten(page, world, watcher, "设定卡登场时间选回原值");
+  // 章节状态：章树右键菜单里现在那一档本来就灰着、点不了（CHAPTERSTATE「现在那一档打勾、灰着」）；断言它灰着，按一下 Esc 收起。
+  await openChapter(page, "青绫纸");
+  await page.locator("aside[data-float-rail]").getByRole("button", { name: /^[·▼►] \d+ 名册(?: |$)/ }).click({ button: "right" });
+  await expect(page.getByRole("menuitemradio", { name: /标为草稿/ })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await nothingWritten(page, world, watcher, "章节状态菜单点开不改");
 
   // 3. 打一句字：有且只有一份「当天第一次改动前」，「今日 +4」。
   await openChapter(page, "青绫纸");

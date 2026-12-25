@@ -250,6 +250,13 @@ export type SlotSpec<T> = {
 export type SlotWriteJob<T> = {
   /** `base`：给了 `baseCheck` 才有，发出去那一刻照已确认值取的这一笔的底稿，原样放进请求体。 */
   send: (base?: BaseCells) => Promise<WriteResult>;
+  /**
+   * 「改一格 / 换位置 / 排顺序 / 换开关」那几种要主动开（NOWRITE 返工 2）：轮到它时 `confirm` 套出新的一份、照值比和已确认值一样（拖到原处、选回原来那一个），
+   * 就不发——同打字那一路（`SlotPatchJob.noChange`）。钉着底稿、这一槽压着 keep 失败、刚碰上「后端多半已经写了」（`maybeWritten`）照发。判在轮到它那一刻：前一笔把 A
+   * 挪到 B 还在路上、这一笔又挪回 A，已确认值那时已经是 B，照发。不发也照常收场（`settled` 照调）。**默认不开**：新建、删除、复原、拆合那几种一定改了书，
+   * `confirm` 里带副作用的也不许开（它会在判的时候多跑一遍）。
+   */
+  unlessUnchanged?: boolean;
   /** 带底稿（BASECHECK，见 `BaseCheck`）。不给 = 不带。 */
   baseCheck?: BaseCheck<T, undefined>;
   /** 只有服务端点头后才跑。**纯函数，不许在里面 setState。** */
@@ -321,6 +328,11 @@ export type ReservedSlot = {
 
 export type QueueWriteJob = {
   send: () => Promise<WriteResult>;
+  /**
+   * 「换位置」那几种动几槽的要主动开（NOWRITE 返工 2，同 `SlotWriteJob.unlessUnchanged`）：轮到它时交回 `true`（照各槽的已确认值算，这一笔放上去什么都不变）就不发。
+   * 哪一槽压着 keep 失败、刚碰上「后端多半已经写了」照发（那时已确认值不可信）。不发也照常收场（`settled` 照调）。不给 = 照发。
+   */
+  unchanged?: () => boolean;
   /** 多槽形式：无参，自己在里面 `slot.commit(...)`。 */
   confirm: () => void;
   describe: WriteDescription;
@@ -1340,6 +1352,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
         state as SlotState<unknown>,
         async () => {
           queuedAll.delete(token);
+          if (job.unlessUnchanged === true && record?.pinned === undefined && !state.keepFailed && !state.maybeWritten) {
+            const next = job.confirm(state.confirmed);
+            if (next !== state.confirmed && sameValue(next, state.confirmed)) return null;
+          }
           if (record === null || check === undefined || key === null) return job.send();
           const waiting = conflicts.get(key);
           if (waiting !== undefined) {
@@ -1466,7 +1482,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     register: register as WriteQueue["register"],
     write: (job) => {
       // 多片：失败时所有槽一起回滚，所以不绑在某一槽上。
-      submit(job.describe, "rollback", null, job.send, () => job.confirm(), undefined, job.settled, job.answered);
+      const unchanged = job.unchanged;
+      const send =
+        unchanged === undefined
+          ? job.send
+          : () => (slots.every((slot) => !slot.keepFailed && !slot.maybeWritten) && unchanged() ? Promise.resolve(null) : job.send());
+      submit(job.describe, "rollback", null, send, () => job.confirm(), undefined, job.settled, job.answered);
     },
     flush: flushPending,
     settle,

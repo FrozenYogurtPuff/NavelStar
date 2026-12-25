@@ -901,7 +901,10 @@ describe("退出作品", () => {
       onPatch: () => json(500, { error: "disk_full", detail: "磁盘满了" }),
     });
     openApp();
-    fireEvent.change(await cardTitle(), { target: { value: "沈砚之" } });
+    // 换分类那一笔（立刻发、失败回滚）。~~改设定卡标题~~：卡名 NOWRITE 返工 3（12-25）起走合并器、存不上是 keep（留着等重发），keep 那一种是下一条。
+    await cardTitle();
+    fireEvent.change(screen.getByLabelText("分类"), { target: { value: "另起的分类" } });
+    fireEvent.keyDown(screen.getByLabelText("分类"), { key: "Enter" });
 
     await exitToShelf();
 
@@ -910,7 +913,7 @@ describe("退出作品", () => {
     expect(screen.getByLabelText("设定标题")).toBeInTheDocument();
     // 现成那条横条（`VariantA` 的 `WriteErrorNotice`）仍在屏幕上，它说清退回了什么。
     expect(document.getElementById("write-error-notice")).not.toBeNull();
-    // 设定卡标题失败是回滚：没有可重发的，这一句里也就没有「重试保存」。
+    // 换分类失败是回滚：没有可重发的，这一句里也就没有「重试保存」。
     expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
 
     // 135：那一笔已经退回、作者也看见那句话了——再按一次就走，不关在书里（见 `leaveGate`）。
