@@ -73,7 +73,7 @@ def test_opening_a_book_and_doing_nothing_adds_no_history_version_today_or_on_an
     client: TestClient, book: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """判据：打开书（页面打开时读的那几样，连同探模型）、什么都不做、关掉：历史版本数不变；换一天（昨天打过「当天第一次改动前」，今天还没有）
-    再开一次也不变、书的修改时间不变；真改一个字，「当天第一次改动前」照旧打。POST /agent/chat 真发消息那条路的打点照旧。
+    再开一次也不变、书的修改时间不变；真改一个字，「当天第一次改动前」照旧打。
     变异点：探模型还走打点的那条（`takes_history_point`）。"""
     monkeypatch.setattr(agent_module, "configured_model", lambda: FunctionModel(_reply))
     create_version(book, source="session", label="当天第一次改动前", created_at=datetime.now(UTC) - timedelta(days=1))
@@ -93,8 +93,9 @@ def test_opening_a_book_and_doing_nothing_adds_no_history_version_today_or_on_an
     assert after[0]["source"] == "session" and after[0]["label"] == "当天第一次改动前"
 
 
-def test_sending_a_real_message_still_takes_the_point(client: TestClient, book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """判据：`POST /agent/chat` 真发消息那条路的打点照旧（今天第一次改动前那一份）。"""
+def test_sending_a_real_message_takes_no_point(client: TestClient, book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`POST /agent/chat` 真发一条消息也不打点（NOWRITE，作者 12-25；~~真发消息那条路的打点照旧~~）：聊天只动协作库，这一轮里 AI 采纳写书时
+    采纳那一路自己打（`adopt._session_point`，完整一轮见 `test_chat_is_not_a_write.py`）。"""
     monkeypatch.setattr(agent_module, "configured_model", lambda: FunctionModel(_reply))
     assert list_versions(book) == []
     body = {"threadId": "t1", "runId": "r1", "state": {}, "tools": [], "context": [], "forwardedProps": {},
@@ -102,4 +103,4 @@ def test_sending_a_real_message_still_takes_the_point(client: TestClient, book: 
     answer = client.post("/agent/chat", json=body, headers={"x-agent-thread-id": "t1", "accept": "text/event-stream",
                                                             "x-agent-focus": '{"kind":"chapter","id":"c4"}'})
     assert answer.status_code == 200, answer.text
-    assert [one["source"] for one in list_versions(book)] == ["session"]
+    assert list_versions(book) == []

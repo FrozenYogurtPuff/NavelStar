@@ -590,7 +590,7 @@ def test_history_guard_skips_preview_with_trailing_slash(tmp_path, monkeypatch):
     p = tmp_path / "preview-trailing-slash.navelstar"
     empty_package(p)
     calls = []
-    monkeypatch.setattr("backend.app.ensure_session_snapshot", lambda package: calls.append(package))
+    monkeypatch.setattr("backend.book_write.before_book_write", lambda package: calls.append(package))
     app = create_app(p)
     # 打不打点看路由上的标记（SPLITROUTES：~~按路径字符串比~~）：真请求进路由时 FastAPI 把匹配到的那条放进 scope["route"]，这里照样放。
     from fastapi.routing import APIRoute

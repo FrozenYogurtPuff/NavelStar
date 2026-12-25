@@ -141,14 +141,14 @@ def register(app: FastAPI) -> None:
         return read_ai_mode(selected_package(package))
 
     @app.put("/ai-mode", response_model=None, responses={200: {"model": AiModeState}})
-    @takes_history_point
+    @skips_history_point  # 换档不算改书（NOWRITE，作者 12-25；~~SETPOINT 当成写这本书~~）：`collab.set_ai_mode` 只写协作库（`ai_mode`、`global_lock`、`mode_change`）
     def put_ai_mode(body: AiModeBody, package: str | None = None) -> dict[str, Any]:
         """换档：整本书、所有对话一个档。review / continuous 时「允许修改」的子选项跟着记下；只读锁定那一格（`global_lock`）跟着写，旧版本程序认它。
         档真变了记一行换档（对话里「从 A 换到 B」）。还在等批准的交接单不动：换到连贯修改，它们也不会自己开写。回换完的那一份。"""
         return set_ai_mode(selected_package(package), body.mode)
 
     @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
-    @takes_history_point
+    @skips_history_point  # 锁不是书的内容（NOWRITE，CONTROL 12-25 定）：写作品库的 `content_lock` 和 `revision`，历史对比里看不出；还原一份历史时锁跟着那一份走，还原前另存「还原前」
     def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:
         """点一下（层次多选那一套，`locks.toggled_locks`）：一个事务里写完，回新的 revision 和这一下之后的显式锁。作者从界面点，不经过 AI。"""
         try:

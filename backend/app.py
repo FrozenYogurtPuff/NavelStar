@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from starlette.staticfiles import NotModifiedResponse
 
-from . import auto_backup, autosave, daily_words
+from . import auto_backup, book_write
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -34,7 +34,6 @@ from . import (
     writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
 )
 from .events import Broadcaster, on_server_exit
-from .history import ensure_session_snapshot
 from .mcp_server import install as install_mcp
 from .organizer import OrganizerSupervisor
 from .package_transfer import PendingModelSettings
@@ -116,18 +115,9 @@ async def history_write_guard(request: Request) -> None:
         if package is not None and not (Path(package).expanduser() / DB_FILENAME).is_file():
             return
         if package is not None:
-            try:
-                ensure_session_snapshot(package)
-            except (OSError, sqlite3.DatabaseError, ValueError) as exc:
-                logging.getLogger(__name__).warning(
-                    "session history snapshot skipped for package=%s reason=%s",
-                    Path(package).name,
-                    type(exc).__name__,
-                )
-            # 今天写了多少字的起点（CHAPTERSTATE 第 2 节，`daily_words`）：当天第一次改书之前记下那一刻的全书字数，同上面那个点；记不成照样往下写。
-            daily_words.ensure_today_quietly(package)
-            # 写作中每小时自动存一份（单 31 第一步 ④，`autosave`）：只看一眼时间，要存就另起线程等这一笔写完再存，不挡这一笔。
-            autosave.after_write(package)
+            # 当天第一次改动前那一份、今天的起点、每小时自动保存那一眼（`book_write.before_book_write`，NOWRITE：~~这里一样一样写~~，
+            # 采纳那一路 `adopt._session_point` 调同一个）。
+            book_write.before_book_write(package)
             # 备份到作者指定的另一个文件夹（`auto_backup`，BACKUP2）：~~这里看间隔、起线程~~——采纳、`/mcp` 不经过这里。改成后台按内容比对
             # （`auto_backup.Watcher`）；这里只记一下「刚改过」，停笔 10 分钟从这一刻算。经 `?package=` 写的别的书也从这里开始看着。
             backups = getattr(request.app.state, "backups", None)

@@ -1,6 +1,6 @@
 """写作中每小时自动存一份（单 31 第一步 ④，作者 11-10 批；source `hourly`，间隔 `history.AUTOSAVE_INTERVAL_SECONDS`）。
 
-- **什么时候**：每一笔写入（`app.history_write_guard` 放行的那几种）之后看一眼：离上一份存档（不论哪一种：当天第一次改动前、手动、采纳前……）
+- **什么时候**：每一笔写入（`app.history_write_guard` 放行的那几种，和采纳 / 撤回：都经 `book_write.before_book_write`）之前看一眼：离上一份存档（不论哪一种：当天第一次改动前、手动、采纳前……）
   过了一小时，就存一份 `hourly`。**那一段时间里没改就不存**：没有写入就不会走到这里。
 - **不挡作者打字**：不在那一笔 PUT 里同步存——另起一个线程，等那一笔写完（`AFTER_WRITE_SECONDS`）再 `VACUUM INTO`；同一本书同时只有一个在等。
   存不成（撞上写锁、盘满了）只记一行日志，等下一笔写入再试。
@@ -68,11 +68,15 @@ def after_write(package: str | Path) -> None:
 
 
 def _save(package: str, key: str) -> None:
+    from .adopt import book_lock
     from .history import HOURLY_SOURCE, create_version
 
     try:
         time.sleep(AFTER_WRITE_SECONDS)
-        create_version(package, source=HOURLY_SOURCE, label=LABEL)
+        # 采纳、撤回那一路（`adopt._session_point`，NOWRITE）拿着采纳锁调到这里，一趟可能连着写好几条、不一定一秒写得完：等这把锁放开再存，
+        # 存到的是这一趟之后的书。作者自己保存那一路不拿这把锁，平时这里不用等。
+        with book_lock(package):
+            create_version(package, source=HOURLY_SOURCE, label=LABEL)
     except (OSError, sqlite3.DatabaseError, ValueError) as error:
         _LOG.warning("hourly autosave skipped for package=%s reason=%s", Path(package).name, type(error).__name__)
     finally:

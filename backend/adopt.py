@@ -694,15 +694,11 @@ def _point_for(package: str, set_id: str, batch: Sequence[str], revision: int) -
 
 
 def _session_point(package: str) -> None:
-    """当天第一次改动前那个点（同中间件 `history_write_guard`：打不成记一行日志、照样往下写）。"""
-    from .history import ensure_session_snapshot
-    try:
-        ensure_session_snapshot(package)
-    except (OSError, sqlite3.DatabaseError, ValueError) as exc:
-        _LOG.warning("session history snapshot skipped for package=%s reason=%s", Path(package).name, type(exc).__name__)
-    # 今天写了多少字的起点（CHAPTERSTATE 第 2 节）：采纳 AI 的也算写的字，起点记在采纳之前（同中间件那一处）。
-    from .daily_words import ensure_today_quietly
-    ensure_today_quietly(package)
+    """改书之前那三样（`book_write.before_book_write`，同中间件 `history_write_guard` 调的那一个）：当天第一次改动前那个点、今天的起点
+    （采纳 AI 的也算写的字）、每小时自动保存那一眼（NOWRITE：~~只有中间件看~~，聊天不再打点以后只靠采纳写书的一天就没有每小时那一份）。
+    拿着采纳锁调：每小时那一份在后台等这把锁放开再存（`autosave._save`），存到的是这一趟采纳之后的书。"""
+    from .book_write import before_book_write
+    before_book_write(package)
 
 
 # ---------------------------------------------------------------------------

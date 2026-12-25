@@ -45,7 +45,7 @@ from ..response_models import (
     ThreadSummaryView,
 )
 from ..storage import package_db_path
-from .common import package_selector, skips_history_point, takes_history_point
+from .common import package_selector, skips_history_point
 
 # ~~class CollaborationSettingsBody~~（`PUT /settings/collaboration` 的「超时时间」「跨章超过超时时间时直接开新对话」）：作者 11-10「取消这个设定，只要用户
 # 不换对话，就应该永远在这个对话里」（EXP-BATCH13 单 32），整条路由拿掉了，见 `settings.LEGACY_COLLAB_THREAD_KEYS`。
@@ -1006,7 +1006,7 @@ def register(app: FastAPI) -> None:
         return {"configured": True}
 
     @app.post("/agent/chat", response_model=None, responses={409: {"model": ThreadDeletedRefusal}})
-    @takes_history_point
+    @skips_history_point  # 聊一轮不算改书（NOWRITE，作者 12-25）：对话、提议都记在协作库；这一轮里 AI 采纳（`decide_proposals` → `adopt.adopt_items`）在写之前自己打点、记起点、看每小时那一份（`adopt._session_point`）
     async def post_agent_chat(request: Request, package: str | None = None) -> Any:
         """Dispatch an AG-UI request using server-owned conversation history.
 
@@ -1170,7 +1170,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
-    @takes_history_point
+    @skips_history_point  # 批准交接单不算改书（NOWRITE，作者 12-25）：只改交接单的状态、让正文模型写出提议，都在协作库；采纳另走 `adopt.adopt_items`、自己打点
     async def approve_external_handoff(thread_id: str, handoff_id: str, body: HandoffApproveBody, package: str | None = None) -> Any:
         """作者在网页上批准**外部对话**（外面的 AI 工具经 MCP 开的）里的那张交接单（作者 11-26 定：外面那一路也走交接单；设计第五节 5.2）：核的几道同外面那一路
         `start_writing`（还待批准、版本对得上、不是只读锁定、交接笔记、写在哪 / 锁 / 照应的前文），过了就改成正在写、后台占着，等外面的工具来拿写作要求
@@ -1272,7 +1272,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/record", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
-    @takes_history_point
+    @skips_history_point  # 加入提议列表不算改书（NOWRITE，作者 12-25）：把写好的那一份记成一条提议，在协作库；采纳另走 `adopt.adopt_items`、自己打点
     def record_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者点「加入提议列表」（~~「再记一次」~~，作者 10-28 改名；单子 order-be-keep-unrecorded-prose）：正文模型写好了、没加入提议列表的那一份
         （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁照查，写在哪和书对不上的对着现在的书放，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
@@ -1344,7 +1344,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/auto-step", response_model=None,
         responses={200: {"model": AutoStepResponse}, 502: {"model": AutoStepFailure}},
     )
-    @takes_history_point
+    @skips_history_point  # 全自动一步不算改书（NOWRITE，作者 12-25）：拍「拒绝」只改提议状态；拍「采纳」走 `adopt.adopt_items`，在写之前自己打点、记起点、看每小时那一份
     async def post_auto_step(thread_id: str, body: AutoStepBody, request: Request, package: str | None = None) -> Any:
         from fastapi.responses import JSONResponse
 

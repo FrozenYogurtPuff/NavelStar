@@ -82,7 +82,8 @@ def test_a_thread_whose_first_round_is_still_running_is_still_there(seeded: Path
 
 
 def test_writing_it_does_not_touch_the_book_or_take_a_snapshot(seeded: Path) -> None:
-    """写不动书的 revision、不多一份「当天第一次改动前」快照、不进历史。对照：换档（`PUT /ai-mode`）是普通写入，照样打那一份——这一条量得出来。
+    """写不动书的 revision、不多一份「当天第一次改动前」快照、不进历史。对照：改书名（`PATCH /work`）是普通写入，照样打那一份——这一条量得出来
+    （~~换档 `PUT /ai-mode`~~：NOWRITE 起换档也不打点）。
     变异点：写的时候打快照 / 动 revision。"""
     _save(seeded, "t1", "r1", "第一句")
     client = TestClient(create_app(seeded))
@@ -98,7 +99,7 @@ def test_writing_it_does_not_touch_the_book_or_take_a_snapshot(seeded: Path) -> 
     assert client.get("/work").json()["revision"] == revision
     assert list_versions(seeded) == versions
     assert _sessions(seeded) == []
-    assert client.put("/ai-mode", json={"mode": "continuous"}).status_code == 200
+    assert client.patch("/work", json={"title": "巡夜录（改）"}).status_code == 200
     assert len(_sessions(seeded)) == 1, "对照没打出快照：这一条量不出「不打快照」"
 
 
