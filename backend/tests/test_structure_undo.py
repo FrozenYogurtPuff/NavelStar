@@ -173,7 +173,8 @@ def test_undo_only_takes_the_chapter_kinds(seeded: Path) -> None:
 
 
 def test_undo_takes_the_session_point_like_other_writes(seeded: Path) -> None:
-    """这一条照普通写入打「当天第一次改动前」那个点（AI 那一条以 `/restore-structure` 结尾、不打，前端另打「撤回变更前」）。"""
+    """这一条照普通写入打「当天第一次改动前」那个点；提议卡上撤回 AI 拆合章那一条（`/change-items/{id}/restore-structure`）也打（NOWRITE，12-25；
+    ~~那一条以 `/restore-structure` 结尾、不打，前端另打「撤回变更前」~~：前端那条老路已经删了）。"""
     client = TestClient(create_app(seeded))
     split = _split(client)
     with sqlite3.connect(seeded / "history" / "index.sqlite3") as conn:

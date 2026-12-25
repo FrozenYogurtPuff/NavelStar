@@ -9,8 +9,9 @@
 1. 读条目：不见了、不在这条对话里、已经有结论了，都不写；
 2. 锁定：它动到的东西锁着（`thread_item_lock_message`）、整本只读锁定（`collab.read_global_lock`），不写；
 3. 判：`adopt_judge.judge(item, load_work(package))`，加上作者按下那一刻看到的（`seen`，设计 2.2 那张表）；
-4. 打点：当天第一次改动前那个点（`history.ensure_session_snapshot`，HTTP 那一路的中间件不管这两条路由，这里自己打），再是「应用变更前」
-   那个点（设计 5.1，一个变更集一个，认 revision）。判过了才打，判不过的一个点都不多打；
+4. 打点：当天第一次改动前那个点、今日起点、每小时自动保存那一眼（`book_write.before_book_write`，同 HTTP 那一路的中间件调的那一个；
+   中间件不管这几条路由，这里自己调；~~`history.ensure_session_snapshot`~~，NOWRITE），再是「应用变更前」那个点（设计 5.1，一个变更集一个，
+   认 revision）。判过了才打，判不过的一个点都不多打；
 5. 写：照判出来的写法调领域函数（`ADOPT_KINDS`），带墓碑的拿回墓碑 id；
 6. 记：在同一处拼采纳记录（`adopt_record`），用 `update_status(…, "adopted", application, require_pending=True)` 记——它那一大段逐类
    核对照旧跑一遍，当作自检；状态只认 `pending` 的带条件写，作者那边刚好先有了结论（放弃了……）就不盖掉。

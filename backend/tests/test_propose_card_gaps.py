@@ -1,8 +1,9 @@
 """AI 能给概念卡改名、改别名、删卡，给关系卡改两端、方向、别名（E 单，作者 10-15「建议做的全做」；CONTROL 定删卡连带关系卡、撤回整套放回）。
 
-同别的提议那一套：提议只记进清单；采纳是前端的——照判定调作者界面同一套写入（`PATCH /concepts`、`PATCH /relations`、带墓碑的
-`DELETE /concepts?tombstone=1`），再 PATCH 采纳记录，这里逐格核；撤回也是前端先写回（删卡走 `/change-items/{id}/restore-removed`），
-再 POST revert。这里照前端那几步走 HTTP。
+同别的提议那一套：提议只记进清单。这里照当时前端采纳、撤回那几步走 HTTP：照判定调作者界面同一套写入（`PATCH /concepts`、`PATCH /relations`、
+带墓碑的 `DELETE /concepts?tombstone=1`），再 PATCH 采纳记录，逐格核；撤回先写回（删卡走 `/change-items/{id}/restore-removed`，NOWRITE 起它自己打点），
+再 POST revert。~~采纳是前端的、撤回也是前端先写回~~：第 6 批（order-adopt-b6）起 69 类都在后端采纳、撤回（`adopt.py`），前端那一路已经删了；
+这几条路由还在，这里测的是它们各自的写法和核对。
 
 附带（CONTROL 10-15）：改完和现在一模一样的提议一律拒、不存，在场区间那一类也补上（作者截图里那张空卡）。
 """
