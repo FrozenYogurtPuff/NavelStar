@@ -22,6 +22,15 @@ from backend.storage import (
 from .conftest import book_in_works_root
 
 
+def test_get_work_returns_the_complete_snapshot(seeded: Path) -> None:
+    expected = load_work(seeded)
+    assert expected["concepts"] and any(chapter["beats"] for chapter in expected["chapters"])
+    response = TestClient(create_app(seeded)).get("/work")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.json() == expected
+
+
 def test_opening_a_mistyped_path_creates_nothing(tmp_path: Path) -> None:
     """One wrong character must be a miss, not a brand new empty book."""
     typo = tmp_path / "巡夜彔.navelstar"

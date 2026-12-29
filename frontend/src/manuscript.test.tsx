@@ -1184,6 +1184,21 @@ describe("正文 · 段与段之间的空隙", () => {
   const gaps = (editor: HTMLElement) =>
     [...editor.querySelectorAll("[data-paragraph-gap]")] as HTMLElement[];
 
+  it("初次铺文时各段已有间距，无需再扫描一遍占位", () => {
+    const scan = vi.spyOn(HTMLElement.prototype, "querySelectorAll");
+    try {
+      const editor = renderText(THREE);
+      expect(scan).not.toHaveBeenCalledWith("[data-paragraph-gap]");
+      const spacers = gaps(editor);
+      expect(scan).toHaveBeenCalledWith("[data-paragraph-gap]");
+      expect(spacers).toHaveLength(2);
+      expect(spacers[0].style.height).not.toBe("");
+      expect(spacers[1].style.height).toBe(spacers[0].style.height);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it("段间距比行间距大 —— 占位撑出来的高度高过一行的行盒", () => {
     const editor = renderText(THREE);
     const spacer = gaps(editor)[0];

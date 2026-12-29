@@ -81,6 +81,13 @@ def test_every_kind_has_its_own_quota_and_says_how_many_it_left_out() -> None:
     assert search_work(_book(chapters=3), "吉冈枫")["truncated"] is False
 
 
+def test_a_word_with_a_space_still_counts_the_tight_spelling_after_the_quota_is_full() -> None:
+    """名额满了以后只数不拼：搜「吉冈 枫」，后面那些章正文里的「吉冈枫」照样数进「还有几条」。"""
+    result = search_work(_book(), "吉冈 枫")
+    chapter = next(group for group in result["groups"] if group["kind"] == "chapter")
+    assert chapter == {"kind": "chapter", "count": DEFAULT_SEARCH_LIMIT, "more": 60 - DEFAULT_SEARCH_LIMIT}
+
+
 def test_a_quota_is_per_kind_and_names_are_kept_before_it_runs_out() -> None:
     """一类里名字对得上的比名额多时，名额先给名字；说明那一条挤到「还有」里。"""
     book = _book()

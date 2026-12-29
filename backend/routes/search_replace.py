@@ -22,7 +22,7 @@ from ..book_replace import (
 from ..daily_words import not_writing
 from ..response_models import SearchResults
 from ..search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
-from ..storage import load_work
+from ..storage import load_search_work
 from .common import package_selector, skips_history_point, takes_history_point
 
 
@@ -43,7 +43,7 @@ def register(app: FastAPI) -> None:
         if not q.strip():
             # 空词不读整本书（EXP-BATCH45 第 3 条）：每次打开搜索面板都是空词。回包和 search_work 碰到空词时一样。
             return search_work({}, q, limit)
-        return search_work(load_work(target), q, limit)
+        return search_work(load_search_work(target), q, limit)
 
     # ~~`GET /search/semantic`（按意思找）~~：作者 10-26 定删掉嵌入模型（第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节）。
 

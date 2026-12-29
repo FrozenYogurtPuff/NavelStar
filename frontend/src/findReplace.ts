@@ -24,19 +24,17 @@ export type TextEdit = { start: number; end: number; text: string };
  *
  * **逐字比，不把整章折成小写再 `indexOf`。** `toLowerCase()` 不保长度（'İ' 折出来
  * 是两个字符），在折过的串上拿到的下标回到原文里就错位了，而这里交出去的下标要拿
- * 去切正文、去算节拍范围。逐字比多花的那点时间，在一章的量级上看不见。
+ * 去切正文、去算节拍范围。只有要忽略大小写且词里有大小写区别时才走这里。
  */
 function matchesAt(
   text: string,
   needle: string,
   at: number,
-  caseSensitive: boolean,
 ): boolean {
   for (let index = 0; index < needle.length; index += 1) {
     const here = text[at + index];
     const wanted = needle[index];
     if (here === wanted) continue;
-    if (caseSensitive) return false;
     if (here === undefined) return false;
     if (here.toLowerCase() !== wanted.toLowerCase()) return false;
   }
@@ -60,14 +58,19 @@ export function findMatchesInChapter(
 ): ChapterMatch[] {
   if (needle === "") return [];
   const found: ChapterMatch[] = [];
+  // 中文、标点等没有大小写之分，直接在原文找，保留 UTF-16 偏移和不重叠的规则。
+  const literal = caseSensitive || !/\p{Cased}/u.test(needle);
   let at = 0;
   while (at + needle.length <= text.length) {
-    if (matchesAt(text, needle, at, caseSensitive)) {
-      found.push({ start: at, end: at + needle.length });
-      at += needle.length;
+    if (literal) {
+      at = text.indexOf(needle, at);
+      if (at === -1) break;
+    } else if (!matchesAt(text, needle, at)) {
+      at += 1;
       continue;
     }
-    at += 1;
+    found.push({ start: at, end: at + needle.length });
+    at += needle.length;
   }
   return found;
 }
@@ -97,11 +100,10 @@ export function applyTextEdits(
  */
 export function replaceEveryMatch(
   text: string,
-  needle: string,
+  matches: readonly ChapterMatch[],
   replacement: string,
-  caseSensitive: boolean,
 ): { text: string; edits: readonly TextEdit[] } {
-  const edits = findMatchesInChapter(text, needle, caseSensitive).map(
+  const edits = matches.map(
     (match) => ({ start: match.start, end: match.end, text: replacement }),
   );
   return { text: applyTextEdits(text, edits), edits };

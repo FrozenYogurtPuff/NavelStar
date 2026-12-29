@@ -94,13 +94,13 @@ class _Matcher:
             re.compile(f"{re.escape(query)}|{re.escape(self.tight)}") if self.tight != query else None
         )
 
-    def count(self, text: str, name: bool) -> int:
-        """只数几处（这一类的名额已经满了，用不着第一处在哪）。"""
+    def matches(self, text: str, name: bool) -> bool:
+        """只问这格有没有命中，第一处就够了。"""
         if name:
-            return (text if _SPACE.search(text) is None else _squeeze(text)[0]).count(self.tight)
+            return self.tight in _SPACE.sub("", text)
         if self._either is None:
-            return text.count(self.query)
-        return sum(1 for _ in self._either.finditer(text))
+            return self.query in text
+        return self._either.search(text) is not None
 
     def find(self, text: str, name: bool) -> _Found | None:
         if name:
@@ -205,9 +205,12 @@ def search_work(
         name: bool = False,
     ) -> None:
         group = groups.get(kind)
-        if group is not None and len(group.names if name else group.rest) >= limit:
+        # 名字优先，普通结果只能占剩下的位置；晚来的名字仍然可以挤掉普通结果。
+        if group is not None and (
+            len(group.names) >= limit or (not name and len(group.names) + len(group.rest) >= limit)
+        ):
             # 这一类这一段的名额满了：只数有没有中，不截摘录、不拼回包。
-            if matcher.count(text, name):
+            if matcher.matches(text, name):
                 group.total += 1
             return
         found = matcher.find(text, name)
@@ -386,7 +389,7 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None], matcher: _Matcher) 
         body = str(note.get("body", ""))
         title = first_line(body)
         # 笔记的名字是正文第一行：第一行对得上（不看空白）就算名字那一条，整张正文都按名字的比法数（笔记短，拷一份去空白不费事）。
-        named = matcher.find(title, True) is not None
+        named = matcher.matches(title, True)
         add("note", note, title, _folder_path(folders, note.get("folderId"), title), "body", body, name=named)
 
 

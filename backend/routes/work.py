@@ -10,7 +10,7 @@ from contextlib import suppress
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
@@ -67,8 +67,9 @@ def register(app: FastAPI) -> None:
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
-    ) -> dict[str, Any]:
-        return load_work(selected_package(package))
+    ) -> JSONResponse:
+        # 各节已经是 JSON 数据，直接编码，避免 FastAPI 先把整本书（含每个节拍）递归复制一遍。
+        return JSONResponse(load_work(selected_package(package)))
 
     @app.get("/today-words", response_model=None, responses={200: {"model": TodayWords}})
     def get_today_words(package: str | None = None) -> dict[str, Any]:

@@ -14,13 +14,14 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from secrets import token_bytes
 from time import time
 from typing import Any
 from urllib.parse import quote
 
-from .aggregate import aggregate_assembler
+from .aggregate import AggregateAssembler, aggregate_assembler
 from .rule_scopes import rule_scope
 from .text_metrics import manuscript_character_count
 
@@ -1232,7 +1233,7 @@ def save_chapter_summary(package_path: str | Path, chapter_id: str, version: int
         conn.commit()
 
 
-def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
+def _load_chapters(conn: sqlite3.Connection, *, search_only: bool = False) -> dict[str, Any]:
     # Ordered by the volume's own position, not by its id: ids are
     # front-end-generated ULIDs (design 3.1), so ordering on the id string
     # would scramble chapters across volumes. Volume-less chapters go last,
@@ -1243,6 +1244,14 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
         conn.execute("SELECT c.*, v.position AS volume_pos FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id"),
         key=lambda row: (row["volume_pos"] is None, row["volume_pos"], row["position"], row["id"]),
     )
+    if search_only:
+        # 同一份书序，只取搜索要展示和匹配的字段，免去整本书的字数统计、节拍和状态。
+        return {
+            "chapters": [
+                {"id": c["id"], "volumeId": c["volume_id"], "title": c["title"], "outline": c["outline"], "text": c["text"]}
+                for c in chapters
+            ]
+        }
     statuses = chapter_statuses(conn)
     beat_by_chapter: dict[str, list[dict[str, Any]]] = {}
     for b in _rows(conn, "beat", "chapter_id, position"):
@@ -1314,11 +1323,12 @@ def _load_lines(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def _load_plan_nodes(conn: sqlite3.Connection) -> dict[str, Any]:
+def _load_plan_nodes(conn: sqlite3.Connection, *, include_refs: bool = True) -> dict[str, Any]:
     from .field_templates import loads_values
 
     refs_by_node: dict[str, list[dict[str, Any]]] = {}
-    for r in _rows(conn, "text_ref", "node_id, position"):
+    refs = _rows(conn, "text_ref", "node_id, position") if include_refs else []
+    for r in refs:
         refs_by_node.setdefault(r["node_id"], []).append(
             {
                 "id": r["id"],
@@ -1505,8 +1515,25 @@ def load_work(package_path: str | Path) -> dict[str, Any]:
 
     Every section is a loader registered on `aggregate_assembler`; `08-15` adds
     its cards the same way rather than editing this function.
+    """
+    return _read_snapshot(package_path, aggregate_assembler)
 
-    十几个 loader 包在一个读事务里（EXP-BATCH45 第 1 条）：sqlite3 默认 SELECT 各自提交、各看各的快照，中途别的连接提交一笔，
+
+def load_search_work(package_path: str | Path) -> dict[str, Any]:
+    """供 search_work 使用的部分字段。保留卡片等模块注册的 loader 和顺序，不改共用的登记表。"""
+    assembler = AggregateAssembler()
+    for loader in aggregate_assembler.loaders:
+        if loader is _load_chapters:
+            assembler.register(partial(_load_chapters, search_only=True))
+        elif loader is _load_plan_nodes:
+            assembler.register(partial(_load_plan_nodes, include_refs=False))
+        elif loader is not _load_locks:
+            assembler.register(loader)
+    return _read_snapshot(package_path, assembler)
+
+
+def _read_snapshot(package_path: str | Path, assembler: AggregateAssembler) -> dict[str, Any]:
+    """十几个 loader 包在一个读事务里（EXP-BATCH45 第 1 条）：sqlite3 默认 SELECT 各自提交、各看各的快照，中途别的连接提交一笔，
     同一份回包会前半旧后半新（版本号是旧的、卷名却是新的）。`connect` 跑完迁移（迁移自己 commit）以后才 BEGIN；读快照从这之后
     第一句 SELECT 定下，后面的 loader 都看这一份。WAL 下别的连接照常提交，不被卡住。
     """
@@ -1514,7 +1541,7 @@ def load_work(package_path: str | Path) -> dict[str, Any]:
         base = {"packageName": _package_root(package_path).name}
         conn.execute("BEGIN")
         try:
-            return aggregate_assembler.assemble(conn, base)
+            return assembler.assemble(conn, base)
         finally:
             # 登记的 loader 全是只读的（`test_load_work_snapshot.py` 逐句核），回滚只是结束这个读事务；哪天有 loader 写了没提交，
             # 也和原来一样不落盘（原来是关连接时丢掉）。

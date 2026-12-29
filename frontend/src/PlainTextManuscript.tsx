@@ -299,6 +299,9 @@ function renderEditorText(
   indent: number | null,
 ): void {
   editor.textContent = "";
+  // 一次铺文里每段的排版相同。只在首次遇到分段时建样板，后面复制属性，省去逐段设置样式。
+  let gapTemplate: HTMLElement | undefined;
+  let indentTemplate: HTMLElement | undefined;
   PARAGRAPH_SEPARATOR.lastIndex = 0;
   let from = 0;
   let match = PARAGRAPH_SEPARATOR.exec(text);
@@ -306,10 +309,16 @@ function renderEditorText(
     if (match.index > from) {
       editor.append(document.createTextNode(text.slice(from, match.index)));
     }
-    if (match[0] === "\n") editor.append(paragraphGapNode(gapHeight));
+    if (match[0] === "\n") {
+      gapTemplate ??= paragraphGapNode(gapHeight);
+      editor.append(gapTemplate.cloneNode(false));
+    }
     editor.append(document.createTextNode(match[0]));
     from = match.index + match[0].length;
-    if (indent !== null && from < text.length) editor.append(paragraphIndentNode(indent));
+    if (indent !== null && from < text.length) {
+      indentTemplate ??= paragraphIndentNode(indent);
+      editor.append(indentTemplate.cloneNode(false));
+    }
     match = PARAGRAPH_SEPARATOR.exec(text);
   }
   if (from < text.length) {
@@ -1990,7 +1999,11 @@ export function PlainTextManuscript({
     if (indentFallback) retuneParagraphIndents(editor, look.metrics.textIndent);
   }, [look.metrics.gapHeight, look.metrics.textIndent, indentFallback]);
 
+  // 首次挂载时上面的 renderEditorText 已按当前设置铺好，跳过紧接着的整章扫描。
+  const previousRetune = useRef(retuneSpacers);
   useLayoutEffect(() => {
+    if (previousRetune.current === retuneSpacers) return;
+    previousRetune.current = retuneSpacers;
     if (editorRef.current) retuneSpacers(editorRef.current);
   }, [retuneSpacers]);
 

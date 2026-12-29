@@ -153,7 +153,7 @@ export function FindReplaceBar({
    */
   const replaceAll = () => {
     if (total === 0) return;
-    const done = replaceEveryMatch(text, needle, replacement, caseSensitive);
+    const done = replaceEveryMatch(text, matches, replacement);
     onTextChange(done.text, done.edits);
     setCursor(0);
   };

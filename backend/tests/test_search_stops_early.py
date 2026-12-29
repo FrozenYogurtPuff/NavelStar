@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import storage
 from backend.app import create_app
 from backend.routes import search_replace as search_routes
 from backend.search import search_work
@@ -25,13 +26,13 @@ def client(seeded: Path) -> TestClient:
 
 def test_an_empty_word_answers_without_reading_the_book(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     reads: list[Any] = []
-    real = search_routes.load_work
+    real = search_routes.load_search_work
 
     def counted(package: Any) -> dict[str, Any]:
         reads.append(package)
         return real(package)
 
-    monkeypatch.setattr(search_routes, "load_work", counted)  # `/search` 搬进了 routes/search_replace.py（SPLITROUTES）
+    monkeypatch.setattr(search_routes, "load_search_work", counted)  # `/search` 搬进了 routes/search_replace.py（SPLITROUTES）
     for q in ["", "  ", " \t "]:
         response = client.get("/search", params={"q": q})
         assert response.status_code == 200, response.text
@@ -72,3 +73,20 @@ def test_through_the_route_a_small_limit_is_the_head_of_every_kind(client: TestC
 
 # ~~`test_once_limit_plus_one_hits_are_in_the_rest_of_the_book_is_not_searched`（收到 limit + 1 条就停、后面的域一格都不看）~~：单子 FINDWRITE
 # 第 1 节起每一类都要说「还有几条」，就得每一类数到底；只给名额内的那几条拼回包。快慢量过（300 章的书，报告 worker-out/findwrite/report.md）。
+
+
+def test_search_skips_chapter_counts_and_matches_the_complete_book(
+    seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    book = load_work(seeded)
+    assert book["chapters"] and book["nodes"] and book["concepts"]
+
+    def unexpected_count(text: str) -> int:
+        pytest.fail("搜索不需要重数正文字数")
+
+    monkeypatch.setattr(storage, "manuscript_character_count", unexpected_count)
+    for query in ("青绫", "沈 砚", "巡夜", "根本没有这个词"):
+        for limit in (1, 200):
+            response = client.get("/search", params={"q": query, "limit": limit})
+            assert response.status_code == 200
+            assert response.json() == search_work(book, query, limit)

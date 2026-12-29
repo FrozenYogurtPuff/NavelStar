@@ -169,6 +169,11 @@ describe("章内查找 · 算术", () => {
       { start: 0, end: 2 },
       { start: 2, end: 4 },
     ]);
+    // 没有大小写之分的词走 `indexOf` 那条路，叠字同样不重叠。
+    expect(findMatchesInChapter("哈哈哈哈哈", "哈哈", false)).toEqual([
+      { start: 0, end: 2 },
+      { start: 2, end: 4 },
+    ]);
     expect(findMatchesInChapter(THREE, "", false)).toEqual([]);
   });
 
@@ -181,6 +186,15 @@ describe("章内查找 · 算术", () => {
     ]);
   });
 
+  it("前面有小写后变长的字和非 BMP 字，中文和混合词仍按原文偏移替换", () => {
+    const text = "İ🌙青绫A青绫a";
+    const matches = findMatchesInChapter(text, "青绫", false);
+    expect(matches).toEqual([{ start: 3, end: 5 }, { start: 6, end: 8 }]);
+    expect(replaceEveryMatch(text, matches, "月").text).toBe("İ🌙月A月a");
+    expect(findMatchesInChapter(text, "青绫a", false)).toEqual([{ start: 3, end: 6 }, { start: 6, end: 9 }]);
+    expect(findMatchesInChapter(text, "青绫a", true)).toEqual([{ start: 6, end: 9 }]);
+  });
+
   it("纯子串，不认正则", () => {
     // 作者要找的是他写下的那些字。`.` 就是句点，不是「任意一个字」。
     expect(findMatchesInChapter("a.c abc", ".", false)).toEqual([
@@ -189,12 +203,8 @@ describe("章内查找 · 算术", () => {
   });
 
   it("「全部替换」在原文上一次扫完，不在自己的输出里再命中", () => {
-    const done = replaceEveryMatch(
-      "老鸦落在檐角。\n\n老鸦又叫了一声。",
-      "老鸦",
-      "老鸦儿",
-      false,
-    );
+    const text = "老鸦落在檐角。\n\n老鸦又叫了一声。";
+    const done = replaceEveryMatch(text, findMatchesInChapter(text, "老鸦", false), "老鸦儿");
     expect(done.text).toBe("老鸦儿落在檐角。\n\n老鸦儿又叫了一声。");
     expect(done.edits).toHaveLength(2);
   });
@@ -209,7 +219,7 @@ describe("章内查找 · 算术", () => {
   });
 
   it("散点替换之后，节拍范围按累计位移挪，圈住的还是同一段字", () => {
-    const done = replaceEveryMatch(THREE, "他", "那个人", false);
+    const done = replaceEveryMatch(THREE, findMatchesInChapter(THREE, "他", false), "那个人");
     const start = THREE.indexOf(P2);
     const moved = shiftBeatRangesAcrossEdits(
       done.text,
