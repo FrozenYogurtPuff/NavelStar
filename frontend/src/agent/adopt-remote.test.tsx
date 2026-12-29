@@ -846,6 +846,26 @@ describe("撤回这一批（BATCHDELETE 第 3 步）", () => {
   const inBatch = { batchId: "B1", batchSize: 3 };
   const batchButton = () => screen.queryByRole("button", { name: "撤回这一批" });
 
+  it("随清单读回条目和批号，单张卡只读自己的删除记录，不逐轮读条目或逐条做撤回检查", async () => {
+    const items = adoptedThree();
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      sent.push(url);
+      if (url.includes("includeItems=true")) {
+        return Response.json([{ ...SET, items: items.map((item) => ({ ...item, ...inBatch })) }]);
+      }
+      return Response.json({}, { status: 404 });
+    }));
+    const { remote, calls } = hands(items);
+    mount("i2", remote, calls);
+    expect(await screen.findByRole("button", { name: "撤回这一批" })).toBeEnabled();
+    expect(screen.getByText("这一批共 3 条")).toBeInTheDocument();
+    expect(sent.map((url) => new URL(url, "http://localhost").pathname)).toEqual([
+      "/api/change-sets", "/api/tombstones/stone-i2",
+    ]);
+  });
+
   it("一批里的一张卡：「撤回这一批」+「这一批共 3 条」；先问一句，点头才调后端那一批；整批撤回了，卡回到待处理、那一颗没了", async () => {
     const items = adoptedThree();
     backend(items, {}, undefined, { i1: inBatch, i2: inBatch, i3: inBatch });

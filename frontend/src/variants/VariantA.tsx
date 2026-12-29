@@ -106,6 +106,7 @@ import {
   WriteSurface,
   CollabBody,
   LiveDeckHost,
+  ProposalBookProvider,
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
@@ -2289,9 +2290,11 @@ export function VariantA() {
             ~~`head={<LiveBar />}`：协作栏最上面那一行 live 胶囊条~~——第二期 2c（作者 11-15，单子 order-tabs 5.2）：提议 + 待处理合成一条钉在输入框上面（`bar`），胶囊条搬进
             它弹出来那一栏最上面一格（`ProposalBar.tsx`）；「目前无待处理」那一条删掉（5.1）。
           */}
-          <CollabDock body={<CollabBody />} bar={<ProposalBar />}>
-            <Workbench />
-          </CollabDock>
+          <ProposalBookProvider>
+            <CollabDock body={<CollabBody />} bar={<ProposalBar />}>
+              <Workbench />
+            </CollabDock>
+          </ProposalBookProvider>
         </LiveDeckUiProvider>
         </TabsProvider>
         {/* 挤窄糊上的那几块各叠一张「显示不下，拖宽就恢复」（作者 10-06）：一处看着全部带 `data-squeezed` 的，不由各页自己摆。 */}

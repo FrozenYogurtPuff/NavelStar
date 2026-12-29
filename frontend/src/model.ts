@@ -160,15 +160,7 @@ export function buildNarrativeOrder(work: Work): NarrativeOrder {
   const chapterSpan = new Map<string, [number, number]>();
   const chapterOrder = new Map<string, number>();
 
-  const known = new Set(work.volumes.map((volume) => volume.id));
-  const ordered = [
-    ...work.volumes.flatMap((volume) =>
-      work.chapters.filter((chapter) => chapter.volumeId === volume.id),
-    ),
-    ...work.chapters.filter(
-      (chapter) => chapter.volumeId === null || !known.has(chapter.volumeId),
-    ),
-  ];
+  const ordered = volumeBuckets(work).flatMap((bucket) => bucket.chapters);
 
   let slot = 0;
   ordered.forEach((chapter, ordinal) => {
@@ -900,7 +892,7 @@ function refTouchesChapter(work: Work, ref: NarrativeSpan, span: readonly [numbe
 export function planNodesForChapter(work: Work, chapterId: string): PlanNode[] {
   const span = narrativeOrder(work).chapterSpan.get(chapterId);
   if (!span) return [];
-  return work.nodes.filter((node) => node.textRefs.some((ref) => refTouchesChapter(work, ref, span)));
+  return nodesOfHits(refsInRange(work, span[0], span[1]));
 }
 
 /** 这个节点自己写的对应正文里，碰到这一章的那几处（本章总览「怎么对应的」那一截）。口径同 `planNodesForChapter`。 */
@@ -970,9 +962,7 @@ export function planNodesAnchoredAtBeat(work: Work, beatId: string): PlanNode[] 
 
 /** Every node whose 对应正文 covers this exact position, deepest last. */
 export function planNodesAt(work: Work, point: NarrativePoint): PlanNode[] {
-  return work.nodes.filter((node) =>
-    node.textRefs.some((ref) => spanCovers(work, ref, point)),
-  );
+  return nodesOfHits(refsCovering(work, point));
 }
 
 /**
@@ -1270,12 +1260,62 @@ type RefHit = {
   precision: "beat" | "chapter";
 };
 
+// 全书每个位置都可能要查对应正文（沿用时间、年表）。同一份书只展开一次范围，
+// 跨很多章的引用也只存一份。按起点排序，中间一项记下这段子树最远的终点，
+// 查询时整段跳过完全在左边或右边的引用。结果恢复节点及引用原序，保留冲突提示顺序。
+type IndexedRef = RefHit & { start: number; end: number; ordinal: number; maxEnd: number };
+const refIndexes = new WeakMap<Work, IndexedRef[]>();
+
+function refIndex(work: Work): IndexedRef[] {
+  const cached = refIndexes.get(work);
+  if (cached) return cached;
+  const rows: IndexedRef[] = [];
+  for (const node of work.nodes) {
+    for (const ref of node.textRefs) {
+      const range = spanRange(work, ref);
+      if (!range) continue;
+      rows.push({
+        node, ref, precision: refPrecision(ref), ordinal: rows.length,
+        start: range[0], end: range[1], maxEnd: range[1],
+      });
+    }
+  }
+  rows.sort((a, b) => a.start - b.start);
+  function measure(lo: number, hi: number): number {
+    if (lo >= hi) return -1;
+    const mid = Math.floor((lo + hi) / 2);
+    const row = rows[mid];
+    row.maxEnd = Math.max(row.end, measure(lo, mid), measure(mid + 1, hi));
+    return row.maxEnd;
+  }
+  measure(0, rows.length);
+  refIndexes.set(work, rows);
+  return rows;
+}
+
+function refsInRange(work: Work, start: number, end: number): RefHit[] {
+  const rows = refIndex(work);
+  const hits: IndexedRef[] = [];
+  function visit(lo: number, hi: number) {
+    if (lo >= hi || rows[lo].start > end) return;
+    const mid = Math.floor((lo + hi) / 2);
+    const row = rows[mid];
+    if (row.maxEnd < start) return;
+    visit(lo, mid);
+    if (row.start <= end && row.end >= start) hits.push(row);
+    visit(mid + 1, hi);
+  }
+  visit(0, rows.length);
+  return hits.sort((a, b) => a.ordinal - b.ordinal);
+}
+
 function refsCovering(work: Work, at: NarrativePoint): RefHit[] {
-  return work.nodes.flatMap((node) =>
-    node.textRefs
-      .filter((ref) => spanCovers(work, ref, at))
-      .map((ref) => ({ node, ref, precision: refPrecision(ref) })),
-  );
+  const slot = narrativeIndex(work, at);
+  return slot < 0 ? [] : refsInRange(work, slot, slot);
+}
+
+function nodesOfHits(hits: RefHit[]): PlanNode[] {
+  return [...new Set(hits.map((hit) => hit.node))];
 }
 
 type TierPick =
@@ -1307,8 +1347,7 @@ function pickWithinGroup(group: RefHit[]): TierPick {
  * is only a conflict *within* one precision group — beat vs chapter is the
  * normal shape, not a contradiction.
  */
-function explicitAt(work: Work, at: NarrativePoint): TierPick {
-  const covering = refsCovering(work, at);
+function explicitAt(covering: RefHit[]): TierPick {
   const beat = pickWithinGroup(covering.filter((hit) => hit.precision === "beat"));
   if (beat.kind !== "none") return beat;
   return pickWithinGroup(covering.filter((hit) => hit.precision === "chapter"));
@@ -1391,7 +1430,8 @@ function buildCarriedTable(work: Work): CarriedTable {
             chapter.beats.find((beat) => beat.id === point.beatId)?.title ?? ""
           }`
         : heading;
-      const explicit = explicitAt(work, point);
+      const covering = refsCovering(work, point);
+      const explicit = explicitAt(covering);
       if (explicit.kind === "hit") {
         resolved[slot] = explicit.timePointId;
         return;
@@ -1401,7 +1441,7 @@ function buildCarriedTable(work: Work): CarriedTable {
         resolved[slot] = chapter.timePointId;
         return;
       }
-      const inherited = inheritedFrom(work, refsCovering(work, point));
+      const inherited = inheritedFrom(work, covering);
       if (inherited.kind === "hit") resolved[slot] = inherited.timePointId;
     });
   });
@@ -1485,7 +1525,8 @@ export function currentStoryTime(
 
   const conflicts: StoryTimeConflict[] = [];
 
-  const explicit = explicitAt(work, at);
+  const covering = refsCovering(work, at);
+  const explicit = explicitAt(covering);
   if (explicit.kind === "hit") {
     return {
       id: explicit.timePointId,
@@ -1507,7 +1548,7 @@ export function currentStoryTime(
     };
   }
 
-  const inherited = inheritedFrom(work, refsCovering(work, at));
+  const inherited = inheritedFrom(work, covering);
   if (conflicts.length === 0 && inherited.kind === "hit") {
     return {
       id: inherited.timePointId,
@@ -1631,16 +1672,18 @@ export type VolumeBucket = {
  * 答案：两边各写一份，迟早有一边先学会「未分卷也有卷纲」。
  */
 export function volumeBuckets(work: Work): VolumeBucket[] {
-  const known = new Set(work.volumes.map((volume) => volume.id));
-  const orphans = work.chapters.filter(
-    (chapter) => chapter.volumeId === null || !known.has(chapter.volumeId),
-  );
+  const groups = new Map(work.volumes.map((volume) => [volume.id, [] as Chapter[]]));
+  const orphans: Chapter[] = [];
+  for (const chapter of work.chapters) {
+    const group = chapter.volumeId === null ? undefined : groups.get(chapter.volumeId);
+    (group ?? orphans).push(chapter);
+  }
   return [
     ...work.volumes.map((volume) => ({
       volume,
       key: volume.id,
       title: volume.title,
-      chapters: work.chapters.filter((chapter) => chapter.volumeId === volume.id),
+      chapters: groups.get(volume.id)!,
     })),
     ...(orphans.length === 0
       ? []

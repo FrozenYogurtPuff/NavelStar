@@ -132,6 +132,10 @@ def test_a_deleted_round_is_hidden_from_the_model_and_the_lists_and_its_card_sti
     assert next(one for one in managed["rounds"] if one["deleted"])["deletedAt"]
     sets = {one["id"]: one["deleted"] for one in client.get("/change-sets", params={"threadId": T, "includeDeleted": "true"}).json()}
     assert sets[second] is True
+    assert not client.get("/change-sets", params={"threadId": T, "includeItems": True}).json()
+    expanded = client.get("/change-sets", params={"threadId": T, "includeItems": True, "includeDeleted": True}).json()
+    assert expanded[0]["deleted"] is True
+    assert [item["id"] for item in expanded[0]["items"]] == [removal, rename]
 
     # 在管理里撤回那张卡：撤得回，时间点回来。
     # batchId / batchSize：这一条是哪一趟一起采纳的（「撤回这一批」，单子 order-batch-delete-be）；单采纳一条不记批。

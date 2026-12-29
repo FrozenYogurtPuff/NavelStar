@@ -1237,11 +1237,11 @@ def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:
     # front-end-generated ULIDs (design 3.1), so ordering on the id string
     # would scramble chapters across volumes. Volume-less chapters go last,
     # matching `buildNarrativeOrder` (`frontend/src/model.ts:141`).
-    chapters = list(
-        conn.execute(
-            "SELECT c.* FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id "
-            "ORDER BY (v.position IS NULL), v.position, c.position, c.id"
-        )
+    # 整章正文会随 ORDER BY 进入 SQLite 临时排序表。这里本来就要读出全书，
+    # 只排序读回来的行引用，保持卷序、未分卷置后、章序、同序按 id 的规则。
+    chapters = sorted(
+        conn.execute("SELECT c.*, v.position AS volume_pos FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id"),
+        key=lambda row: (row["volume_pos"] is None, row["volume_pos"], row["position"], row["id"]),
     )
     statuses = chapter_statuses(conn)
     beat_by_chapter: dict[str, list[dict[str, Any]]] = {}

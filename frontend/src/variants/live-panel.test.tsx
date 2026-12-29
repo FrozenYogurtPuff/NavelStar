@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import * as liveMode from "../liveMode";
+import * as changeList from "../changeList";
 import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { STATUS_INK } from "../statusWords";
@@ -161,6 +163,32 @@ async function cards(n: number) {
 const openAllSections = () => setAppearance({ proposalSections: Object.fromEntries(PROPOSAL_SECTIONS.map((one) => [one, true])) });
 
 describe("live mode 进度面板", () => {
+  it("多张卡共用一份清单，改正文只重判和重算一次，失效的提议从待处理里去掉", async () => {
+    const items = Array.from({ length: 16 }, (_, index) =>
+      rewrite(`p${index}`, index % 2 === 0 ? "s1" : "s2", index, "浆色也对不上", `新句${index}`),
+    );
+    stub(items);
+    const reduce = vi.spyOn(liveMode, "liveReduce");
+    const failed = vi.spyOn(changeList, "failedProposals");
+    try {
+      const session = open();
+      await waitFor(() => expect(session().livePending).toBe(items.length));
+      await act(async () => undefined);
+      const count = () => reduce.mock.calls.filter(([, event]) => event.kind === "recount").length;
+      expect(count()).toBe(1);
+      reduce.mockClear();
+      failed.mockClear();
+      act(() => { session().setDraftText("c3", chapterText.replace("浆色也对不上", "换过了")); });
+      await act(async () => undefined);
+      expect(session().livePending).toBe(0);
+      expect(session().liveOverview.rows).toHaveLength(items.length);
+      expect(count()).toBe(1);
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally {
+      reduce.mockRestore();
+      failed.mockRestore();
+    }
+  });
   /*
     ~~「挂在「上下文」卡紧上面，和它同一格」（作者 2026-09-26）~~——第二期 2c / 2d（单子 5.2「完全拿掉协作栏上半截的「提议列表」卡和「上下文」卡那两个容器」）：
     提议列表在输入框上面那一条弹出来那一栏里、胶囊格下面；上下文是弹窗。

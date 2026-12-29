@@ -5380,6 +5380,8 @@ export interface components {
             status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
             /** Deleted */
             deleted?: boolean | null;
+            /** Items */
+            items?: components["schemas"]["ListedChangeItem"][] | null;
         };
         /** ChangeStatusBody */
         ChangeStatusBody: {
@@ -7431,6 +7433,69 @@ export interface components {
             limit: number;
             /** Threads */
             threads: components["schemas"]["LedgerThread"][];
+        };
+        /**
+         * ListedChangeItem
+         * @description 协作栏直接显示「撤回这一批」，不必为读批号逐条做撤回判定。
+         */
+        ListedChangeItem: {
+            /** Id */
+            id: string;
+            /** Setid */
+            setId: string;
+            /** Position */
+            position: number;
+            /** Kind */
+            kind: string;
+            /** Target */
+            target: {
+                [key: string]: unknown;
+            };
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Rationale */
+            rationale: string;
+            /** Base */
+            base: {
+                [key: string]: unknown;
+            };
+            /** Variantgroup */
+            variantGroup: string;
+            /** Variantindex */
+            variantIndex: number;
+            /** Editedbyauthor */
+            editedByAuthor: boolean;
+            /** Originalpayload */
+            originalPayload?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+            /** Application */
+            application?: {
+                [key: string]: unknown;
+            } | null;
+            /** Adoptedat */
+            adoptedAt?: string | null;
+            /** Revertedat */
+            revertedAt?: string | null;
+            /** Outcomenote */
+            outcomeNote?: string | null;
+            /** Derivedfromitemid */
+            derivedFromItemId?: string | null;
+            /** Versionrootid */
+            versionRootId: string;
+            /** Versionnumber */
+            versionNumber: number;
+            /** Batchid */
+            batchId: string | null;
+            /** Batchsize */
+            batchSize: number;
         };
         /**
          * LockRef
@@ -14087,6 +14152,7 @@ export interface operations {
             query?: {
                 threadId?: string | null;
                 includeDeleted?: boolean;
+                includeItems?: boolean;
                 package?: string | null;
             };
             header?: never;

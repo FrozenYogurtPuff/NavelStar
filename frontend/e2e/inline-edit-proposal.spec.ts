@@ -448,7 +448,7 @@ test("一次同意（✓✓）：字没存上时点下去，书里一个字不�
  * 存上之后那一趟清单重读**晚到**（CONTROL 10-20 返修：改了提议、存上了马上点「应用」，书里写的是 AI 原稿——采纳拿的是清单里那一条，要等重读回来才是新的）。
  *
  * 这一处用了 `page.route`：README 第 1 条不许拦网络，这一张返修单点名要这样拉开那个窗口（「route 截住、晚一点再放，别拦 PATCH 本身」）。守着那一条的意思：
- * 只截写 payload 那一趟（存的 PATCH、恢复原稿的 POST）发出去之后的清单重读（`GET /change-sets/{id}/items`），写的那一趟不碰；当场 `route.fetch()` 问后端，回包原样、是那一刻的，只是扣 `ms` 毫秒
+ * 只截写 payload 那一趟（存的 PATCH、恢复原稿的 POST）发出去之后的清单重读（`GET /change-sets?…&includeItems=true`，组和条目一趟读完；~~`GET /change-sets/{id}/items`~~：12-29 起不再逐组读），写的那一趟不碰；当场 `route.fetch()` 问后端，回包原样、是那一刻的，只是扣 `ms` 毫秒
  * （或者等「应用」那一下点完）再交——~~扣着请求晚些再 `continue()`~~：那时后端早写下了，拿回来的已经是新的，拉不出这个窗口（memory「偶发红先拉长那一步」）。
  * `holds()`：真扣到过几趟（扣不到，这一条就没问到那个窗口）。
  *
@@ -466,7 +466,7 @@ async function holdListReadsAfterSave(page: Page, itemId: string, ms = 2_000) {
   page.on("request", (request) => {
     if (request.method() !== "GET" && request.url().includes(`/change-items/${itemId}/payload`)) armed = true;
   });
-  await page.route(/\/api\/change-sets\/[^/?]+\/items/, async (route) => {
+  await page.route(/\/api\/change-sets\?(?:.*&)?includeItems=true/, async (route) => {
     if (!armed || route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
     holds += 1;

@@ -1578,6 +1578,11 @@ function StructureTree({
     [liveLayers, rowPreviewSide, rowRecalled, rowLockBlocked, rowDeleteBlocked, rowLockPending, rowLocks],
   );
 
+  // ChapterRow 的 memo 跳过了行内渲染，但父层每敲一个字仍要为数百行创建元素、逐个比 props。
+  // 普通行只依赖章对象和下列几项。改名、拖动、选中、live 标记等动态行不复用，锁和点击仍由 context 驱动。
+  const plainRows = useMemo(() => new WeakMap<Chapter, {
+    number: string; count: number; draggable: boolean; dimmed: boolean; row: ReactNode;
+  }>(), []);
   const menuVolume = volumeMenuId === null ? undefined : session.planWork.volumes.find((one) => one.id === volumeMenuId);
   const menuChapters = chapterMenuIds.flatMap((id) => session.planWork.chapters.filter((one) => one.id === id));
   return (
@@ -1912,6 +1917,12 @@ function StructureTree({
               const { glyph: handleGlyph, tone: handleTone } = chapterHandle(item.id === currentChapterId, beatsFoldedFor === item.id);
               const heading = chapterHeading(session.planWork, item.id);
               const number = heading.number;
+              const ghostRows = ghostsAfter(shadow, item.id);
+              const plain = !renaming && !selection.on && item.id !== currentChapterId &&
+                item.id !== beatsFoldedFor && item.id !== draggingId && mark === undefined && ghostRows.length === 0;
+              const cached = plain ? plainRows.get(item) : undefined;
+              if (cached && cached.number === number && cached.count === itemCount &&
+                cached.draggable === draggable && cached.dimmed === dimmed) return cached.row;
               /*
                 改名那一支、这一章的节拍（只有正打开的那一章展开时有）、排在它后面的绿影：照旧在这一层拼（它们用着这一层的一堆状态），交给
                 `ChapterRow` 摆；没有的时候是 `null`，那几行（别的 300 章）的 props 一样就不重画。
@@ -2302,7 +2313,6 @@ function StructureTree({
                     />
                   </div>
                 );
-              const ghostRows = ghostsAfter(shadow, item.id);
               const ghosts =
                 ghostRows.length === 0 ? null : (
                   <>
@@ -2313,7 +2323,7 @@ function StructureTree({
                     ))}
                   </>
                 );
-              return (
+              const row = (
                 <ChapterRow
                   key={item.id}
                   item={item}
@@ -2333,6 +2343,8 @@ function StructureTree({
                   pick={selection.on ? selection.stateOf([item.id]) : null}
                 />
               );
+              if (plain) plainRows.set(item, { number, count: itemCount, draggable, dimmed, row });
+              return row;
             })}
             {/*
               每一卷末尾那一行「＋ 添加章」（作者 2026-09-14）。~~和节拍底下那一行是同一个 `AddRowField`。~~ 作者
@@ -3399,12 +3411,12 @@ function CollabTab({
   */
   const namesWork = useRef(session.planWork);
   namesWork.current = session.planWork;
-  const chapterNamesKey = JSON.stringify([
+  const chapterNamesKey = useMemo(() => JSON.stringify([
     chapters.map((item) => [item.id, modelChapterLabel(session.planWork, item.id), item.beats.map((beat) => [beat.id, beat.title])]),
     session.planWork.volumes.map((item) => [item.id, item.title]),
     session.planWork.lines.map((item) => [item.id, item.title]),
     session.planWork.cardCategories.map((item) => [item.id, item.name]),
-  ]);
+  ]), [chapters, session.planWork]);
   const lookupChapterName = useCallback(
     (chapterId: string) => {
       const work = namesWork.current;
@@ -4930,6 +4942,66 @@ function runningThreadId(session: Pick<Session, "threadPin" | "draftThread">): s
   return session.threadPin?.threadId ?? session.draftThread?.threadId ?? null;
 }
 
+type ProposalBook = {
+  work: WorkText;
+  undoWork: UndoWork;
+  timePoint: ChangeListPanelProps["timePoint"];
+};
+const ProposalBookContext = createContext<(() => ProposalBook) | null>(null);
+
+/** 卡片、折叠摘要和预览共用当前书和草稿的判定数据。没有提议卡时不展开全书。 */
+export function ProposalBookProvider({ children }: { children: ReactNode }) {
+  const session = useSession();
+  const { bookWork: planWork, drafts, globalLock } = session;
+  // 设置提议按这份书查询删除影响，查询回来时让所有卡同时刷新。
+  const dropImpacts = useMemo(() => settingsDropImpacts(), []);
+  const dropImpactsVersion = useSyncExternalStore(dropImpacts.subscribe, dropImpacts.version);
+  // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
+  // 让下面那句落差提醒指着一个不存在的时刻。
+  const nowTimeId = useMemo(
+    () => liveNowTimeId(planWork.timeNodes, session.nowTimeId),
+    [planWork.timeNodes, session.nowTimeId],
+  );
+
+  const timePoint = useMemo<ChangeListPanelProps["timePoint"]>(() => {
+    const cardOverrides: Record<string, string> = {};
+    if (nowTimeId !== null) {
+      planWork.concepts.forEach((card) => {
+        const own = card.snapshots[nowTimeId];
+        if (own !== undefined) cardOverrides[cardDescriptionKey("concept", card.id)] = own;
+      });
+      planWork.relations.forEach((card) => {
+        const own = card.snapshots[nowTimeId];
+        if (own !== undefined) cardOverrides[cardDescriptionKey("relation", card.id)] = own;
+      });
+    }
+    return {
+      // 只收**这一刻自己那一份**：`snapshots` 里没有这个键就是「这一刻沿用初始的」，
+      // 沿用的时候屏幕上和初始是同一份，没有落差可说。
+      cardOverrides,
+      now: nowTimeId === null ? null : { id: nowTimeId, title: timeTitle(planWork, nowTimeId) },
+      // 和上面的 `lookupTimePointTitle` 同一个查法、同一条理由：查不到就回 `null`，
+      // **不回 id 本身**。回 id 的话面板上会出现一行看着正常、但指不到东西的字。
+      titleOf: (timeId) =>
+        planWork.timeNodes.find((item) => item.id === timeId && item.kind === "point")?.title ??
+        null,
+    };
+  }, [planWork, nowTimeId]);
+
+  const readBook = useMemo(() => {
+    let cached: ProposalBook | undefined;
+    return () => {
+      if (cached === undefined) {
+        const work = workTextOf(planWork, drafts, globalLock, (kind, id, fields) => dropImpacts.read(kind, id, fields, planWork));
+        cached = { work, undoWork: undoWorkOf(planWork, work.chapters), timePoint };
+      }
+      return cached;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 查询结果也改变判定
+  }, [planWork, drafts, globalLock, dropImpacts, dropImpactsVersion, timePoint]);
+  return <ProposalBookContext.Provider value={readBook}>{children}</ProposalBookContext.Provider>;
+}
+
 function ChangeListTab({
   onlyItemId,
   sameSpot,
@@ -5013,8 +5085,6 @@ function ChangeListTab({
   // 算、~~也不各自去会话上读那枚钉子~~（⑤-3d，理由写在那个 prop 上）。旧对话里没处理的提议不在
   // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
   // 真的那一份书（看历史修改时各页换成撤掉之后那一份，卡和判定照旧对着真的，fix1）。
-  const planWork = session.bookWork;
-  const drafts = session.drafts;
   const registerLiveDeck = session.registerLiveDeck;
   const registerFallbackDeck = useCallback(
     (handle: LiveDeckHandle) => registerLiveDeck(handle, true),
@@ -5064,53 +5134,9 @@ function ChangeListTab({
     clear: session.releasePreview,
   };
 
-  const globalLock = session.globalLock;
-  /*
-    「改分类的设置」「改故事线的设置」卡上那一句「采纳后 会清掉 …」按现在的书现算（EXP-BATCH4 P2，`settingsDropImpact.ts`）：判定那一层读到哪一条就问哪一条，
-    按这一份书（`planWork`）认，书一变就重问；问回来加一（`dropImpactsVersion`），卡面跟着重算。~~照提议那一刻的 `base.impact`~~：作者提议之后填的值卡上不提。
-  */
-  const dropImpacts = useMemo(() => settingsDropImpacts(), []);
-  const dropImpactsVersion = useSyncExternalStore(dropImpacts.subscribe, dropImpacts.version);
-  const work = useMemo<WorkText>(
-    () => workTextOf(planWork, drafts, globalLock, (kind, id, fields) => dropImpacts.read(kind, id, fields, planWork)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 问回来那一下（`dropImpactsVersion`）也要重算
-    [planWork, drafts, globalLock, dropImpacts, dropImpactsVersion],
-  );
-
-  // 撤回判定（与采纳记录）要看的整张表（`undoWorkOf`）。章正文就是上面那一份——屏幕上的字，含还没存下去的草稿。
-  const undoWork = useMemo<UndoWork>(() => undoWorkOf(planWork, work.chapters), [work, planWork]);
-
-  // 和 `CollabTab` 同一道校验：服务端不校验这个 id，一个已删的时间点不会报错，只会
-  // 让下面那句落差提醒指着一个不存在的时刻。
-  const nowTimeId = useMemo(
-    () => liveNowTimeId(planWork.timeNodes, session.nowTimeId),
-    [planWork.timeNodes, session.nowTimeId],
-  );
-
-  const timePoint = useMemo<ChangeListPanelProps["timePoint"]>(() => {
-    const cardOverrides: Record<string, string> = {};
-    if (nowTimeId !== null) {
-      planWork.concepts.forEach((card) => {
-        const own = card.snapshots[nowTimeId];
-        if (own !== undefined) cardOverrides[cardDescriptionKey("concept", card.id)] = own;
-      });
-      planWork.relations.forEach((card) => {
-        const own = card.snapshots[nowTimeId];
-        if (own !== undefined) cardOverrides[cardDescriptionKey("relation", card.id)] = own;
-      });
-    }
-    return {
-      // 只收**这一刻自己那一份**：`snapshots` 里没有这个键就是「这一刻沿用初始的」，
-      // 沿用的时候屏幕上和初始是同一份，没有落差可说。
-      cardOverrides,
-      now: nowTimeId === null ? null : { id: nowTimeId, title: timeTitle(planWork, nowTimeId) },
-      // 和上面的 `lookupTimePointTitle` 同一个查法、同一条理由：查不到就回 `null`，
-      // **不回 id 本身**。回 id 的话面板上会出现一行看着正常、但指不到东西的字。
-      titleOf: (timeId) =>
-        planWork.timeNodes.find((item) => item.id === timeId && item.kind === "point")?.title ??
-        null,
-    };
-  }, [planWork, nowTimeId]);
+  const readBook = useContext(ProposalBookContext);
+  if (readBook === null) throw new Error("提议卡缺少 ProposalBookProvider");
+  const { work, undoWork, timePoint } = readBook();
 
   // ~~`slotFor` / `beatRangeOf` / `chapterOrderFor` / `beatOrderFor` / `orderAfter` / `categoryOrderWith`~~：
   // 挪动、范围、设置、删除第 5 批全部搬到后端（单子 order-adopt-b5），整组先后在后端写事务里现拼；这里不再拼整组顺序。
@@ -5146,6 +5172,7 @@ function ChangeListTab({
       // 集内的先后照协作栏里卡片的先后排（`proposalsInCardOrder`），名次跟着报给 live 那一队。
       cardOrder={session.cardOrder}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
+      reportProposalList={session.reportProposalList}
       onLocated={session.noteProposalLocated}
       // 「这一条已经有结论了」——进和出要成一对，理由写在那个 prop 上（L11）。
       onSettled={session.noteProposalSettled}

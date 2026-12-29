@@ -291,7 +291,7 @@ describe("协作对话管理", () => {
     expect([...deleted.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].map((one) => one.dataset.proposedItemId)).toEqual(["i1"]);
     expect([...kept.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].map((one) => one.dataset.proposedItemId)).toEqual(["i2", "i3"]);
     expect(renderItem).toHaveBeenCalledWith("t-shown", "i1");
-    expect(sent.some((one) => one.url === "/change-sets?threadId=t-shown&includeDeleted=true")).toBe(true);
+    expect(sent.some((one) => one.url === "/change-sets?threadId=t-shown&includeDeleted=true&includeItems=true")).toBe(true);
     expect(sent.some((one) => one.url === "/change-sets/s-r1/items?includeDeleted=true")).toBe(true);
   });
 

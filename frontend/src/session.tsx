@@ -1159,6 +1159,8 @@ export type Session = {
    * 理由写在会话里 `liveArrivedRef` 那一段上。
    */
   noteProposalArrived: (itemId: string) => void;
+  /** 同一份判定只登记一次，整批登记完才重算队列。 */
+  reportProposalList: (snapshot: object, report: () => void) => void;
   /**
    * 一条提议**读到了，落点也算出来了**（`ChangeListPanel` 逐条报）。
    *
@@ -2944,6 +2946,8 @@ function SessionState({
    * `fired` 记哪几条已经送过，免得面板每次重读都重送一遍。
    */
   const liveArrivedRef = useRef<Set<string>>(new Set());
+  const lastReportedList = useRef<object | null>(null);
+  const reportingList = useRef(false);
   /**
    * **这条对话里面板报上来的每一张卡**：待处理的带落点（`null` = 定位不住），有结论的带
    * 结论和「已应用」那一份画法。进入预览那一刻就从这里算队列（待处理的全部，按名次）；之后每次重算（`recountLive`）也从这里取
@@ -3394,34 +3398,32 @@ function SessionState({
    * live 走成 `i2 i3 i1`——作者报的「顺序不一致」就是它。
    *
    * 今天队列的次序由**面板给的名次**（`rank`）说了算，状态机按它插（`insertByRank`）。
-   * 这里送的先后不再承重，`Set` 的插入序只是决定谁先被试一次。
+   * 到达或定位时只有当前这一条可能刚就绪，无需每次重新扫描所有已到达的卡。
    */
-  const fireReadyProposals = () => {
-    for (const itemId of liveArrivedRef.current) {
-      const card = liveCardsRef.current.get(itemId);
-      /*
-        还没读到，或者已经有结论了（流过来之后马上就被处理掉的那一条），或者用不上（失败），或者主界面上定位不住：不送。
-        定位不住的**不记「送过」**（`continue` 在 `add` 前面）：「有 N 处一样」的那一条作者在卡上指了一处、落点有了，面板再报一遍它就接进来。
-      */
-      if (card === undefined || card.outcome !== null || card.failed || card.shot === null) continue;
-      if (liveFiredRef.current.has(itemId)) continue;
-      liveFiredRef.current.add(itemId);
-      /*
-        **预览没开、AI 提了新的：顺势进入预览，此刻算队列**（CONTROL 2026-09-23）。队列里是这条
-        对话此刻全部的待处理——这一条自己也在里面，紧接着的 `proposed` 把它认作这一次的到达，
-        自动跳过去。整批进来的旧卡不会自己亮（`streamed: false`）。
-      */
-      const state = liveRef.current;
-      if (state.active && !state.open) enterPreview("ai");
-      runLive({
-        kind: "proposed",
-        itemId,
-        target: card.shot,
-        derivedFrom: card.derivedFrom,
-        rank: card.rank,
-        now: Date.now(),
-      });
-    }
+  const fireReadyProposal = (itemId: string) => {
+    const card = liveCardsRef.current.get(itemId);
+    /*
+      还没读到，或者已经有结论了（流过来之后马上就被处理掉的那一条），或者用不上（失败），或者主界面上定位不住：不送。
+      定位不住的**不记「送过」**（`return` 在 `add` 前面）：「有 N 处一样」的那一条作者在卡上指了一处、落点有了，面板再报一遍它就接进来。
+    */
+    if (card === undefined || card.outcome !== null || card.failed || card.shot === null) return;
+    if (liveFiredRef.current.has(itemId)) return;
+    liveFiredRef.current.add(itemId);
+    /*
+      **预览没开、AI 提了新的：顺势进入预览，此刻算队列**（CONTROL 2026-09-23）。队列里是这条
+      对话此刻全部的待处理——这一条自己也在里面，紧接着的 `proposed` 把它认作这一次的到达，
+      自动跳过去。整批进来的旧卡不会自己亮（`streamed: false`）。
+    */
+    const state = liveRef.current;
+    if (state.active && !state.open) enterPreview("ai");
+    runLive({
+      kind: "proposed",
+      itemId,
+      target: card.shot,
+      derivedFrom: card.derivedFrom,
+      rank: card.rank,
+      now: Date.now(),
+    });
   };
 
   /** 目录里的一张卡，照状态机要的形状。 */
@@ -3916,6 +3918,7 @@ function SessionState({
     }
     liveThreadRef.current = id;
     liveCardsRef.current.clear();
+    lastReportedList.current = null;
     recountLivePending();
     liveArrivedRef.current.clear();
     liveFiredRef.current.clear();
@@ -8091,6 +8094,7 @@ function SessionState({
       (item) => item.id === targetChapterId,
     );
     if (chapter === undefined) return;
+    const subject = chapterLabel({ ...workRef.current, chapters: chaptersRef.current }, targetChapterId);
     chapterTextSlot.patch<ManuscriptChange>({
       key: targetChapterId,
       merge: (previous) => ({
@@ -8185,10 +8189,7 @@ function SessionState({
        */
       describe: {
         scope: "正文",
-        subject: chapterLabel(
-          { ...workRef.current, chapters: chaptersRef.current },
-          targetChapterId,
-        ),
+        subject,
         action: "update",
       },
       /**
@@ -8206,7 +8207,7 @@ function SessionState({
       */
       baseCheck: {
         cell: `chapterText:${targetChapterId}`,
-        label: `「${chapterLabel({ ...workRef.current, chapters: chaptersRef.current }, targetChapterId)}」的正文`,
+        label: `「${subject}」的正文`,
         base: (held) => ({ text: held[targetChapterId]?.text ?? "" }),
         adopt: (held, current) => ({
           ...held,
@@ -10370,7 +10371,10 @@ function SessionState({
     只能看的那一页不写（它打不了字），也不提示找回。
   */
   const BACKUP_DELAY = 400;
-  const savedTextRef = useRef<Record<string, string>>(Object.fromEntries(work.chapters.map((chapter) => [chapter.id, chapter.text])));
+  const savedTextRef = useRef<Record<string, string> | null>(null);
+  if (savedTextRef.current === null) {
+    savedTextRef.current = Object.fromEntries(work.chapters.map((chapter) => [chapter.id, chapter.text]));
+  }
   /**
    * 留底记在哪一本书名下。~~直接读 `work.packageName`~~：关页那一问挂一次（下面那个 effect），闭包里的是挂上时那一本——同一页里换过书，留底会
    * 写到原来那本书名下、写进去的却是新那本的字（书 + 章对不上）。换了一整本由 `resetBackups` 改它。
@@ -10389,7 +10393,7 @@ function SessionState({
     const at = new Date().toISOString();
     const current: Record<string, { text: string; base: string; at: string }> = {};
     for (const [chapterId, text] of Object.entries(draftsRef.current)) {
-      const saved = savedTextRef.current[chapterId] ?? chaptersRef.current.find((one) => one.id === chapterId)?.text;
+      const saved = savedTextRef.current?.[chapterId] ?? chaptersRef.current.find((one) => one.id === chapterId)?.text;
       if (saved === undefined || text === saved) continue;
       current[chapterId] = { text, base: saved, at };
     }
@@ -11211,7 +11215,7 @@ function SessionState({
     if (had !== undefined && had.outcome === null && had.sig === sig) return;
     if (liveArrivedRef.current.has(itemId)) {
       liveFiredRef.current.delete(itemId);
-      fireReadyProposals();
+      fireReadyProposal(itemId);
       return;
     }
     /*
@@ -11743,6 +11747,7 @@ function SessionState({
         const queued = liveRef.current.queue.some((one) => one.versions.some((version) => gone.has(version)));
         for (const itemId of gone) {
           liveCardsRef.current.delete(itemId);
+          lastReportedList.current = null;
           liveArrivedRef.current.delete(itemId);
           liveFiredRef.current.delete(itemId);
           liveSettlingRef.current.delete(itemId);
@@ -11758,22 +11763,36 @@ function SessionState({
       noteProposalArrived: (itemId) => {
         if (liveArrivedRef.current.has(itemId)) return;
         liveArrivedRef.current.add(itemId);
-        fireReadyProposals();
+        fireReadyProposal(itemId);
+      },
+      reportProposalList: (snapshot, report) => {
+        if (lastReportedList.current === snapshot) return;
+        reportingList.current = true;
+        try {
+          report();
+          lastReportedList.current = snapshot;
+        } finally {
+          reportingList.current = false;
+          recountLivePending();
+          recountLive();
+        }
       },
       noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false, face, round) => {
         // 下面几支各自早早 `return`；不管走哪一支，目录变了就重数一遍「待处理 N 条」（live 面板）、重算一遍队列（作者 2026-10-12）。
         try {
           noteLocated(itemId, target, derivedFromItemId, rank, readAt, failed, face, round);
         } finally {
-          recountLivePending();
-          recountLive();
+          if (!reportingList.current) {
+            recountLivePending();
+            recountLive();
+          }
         }
       },
       noteProposalSettled: (itemId, outcome, applied, rank, readAt, face, round) => {
         try {
           noteSettled(itemId, outcome, applied, rank, readAt, face, round);
         } finally {
-          recountLivePending();
+          if (!reportingList.current) recountLivePending();
         }
         // 作者在 live 里批阅的那一条落定了（队列里那一格记成了那个结论）：跳下一条待处理的，一条都不剩才停下（`afterDecision`）。
         const want = liveAfterRef.current;
@@ -11788,7 +11807,7 @@ function SessionState({
           **跳完再重算**（作者 2026-10-12）。先重算的话，它是更早一轮的那一条时当场被拿掉、光标落到后面那一格——`landAfterDecision` 看见
           光标换了，当成「作者按完走开了」不跳；跳完再算，光标已经停在下一条待处理的上，拿掉的那一格不碍事。
         */
-        recountLive();
+        if (!reportingList.current) recountLive();
       },
       noteLatestRound: (threadId, roundId) => {
         if (liveLatestRoundRef.current.get(threadId) === roundId) return;
@@ -12094,10 +12113,13 @@ function SessionState({
             }
           }
           const merged = { ...current, ...remapped };
-          setBeats(
-            targetChapterId,
-            beats.map((beat) => ({ ...beat, range: merged[beat.id] ?? null })),
-          );
+          // 只改了正文、没有移动任何节拍时，保留原章树与时间推算结果。正文保存和下一笔的范围依据照常更新。
+          if (!sameRanges(current, merged)) {
+            setBeats(
+              targetChapterId,
+              beats.map((beat) => ({ ...beat, range: merged[beat.id] ?? null })),
+            );
+          }
           if (atEdits !== null) {
             const landed = Object.fromEntries(beats.map((beat) => [beat.id, merged[beat.id] ?? null]));
             // 跟随文末那一个（或者被它挪过的那几个）落下的范围不是这次位移吸出来的：那几个不留「没吸之前」，照落下的算。

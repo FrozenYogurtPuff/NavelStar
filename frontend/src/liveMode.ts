@@ -1088,8 +1088,10 @@ function recount<T>(
       at = up;
     }
   };
+  // 找出撤回后要放回的条目。已在队里的各版只数一次，避免每条待处理都扫描整队。
+  const queuedIds = new Set(queue.flatMap((slot) => slot.versions));
   const back = items
-    .filter((one) => one.outcome === null && one.target !== null && indexOfItem(next.queue, one.itemId) < 0)
+    .filter((one) => one.outcome === null && one.target !== null && !queuedIds.has(one.itemId))
     .sort((left, right) => left.rank - right.rank);
   for (const one of back) {
     changed = true;

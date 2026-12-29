@@ -1062,6 +1062,24 @@ def batch_members(package: str | Path, batch_id: str) -> list[str]:
             raise
 
 
+def batch_memberships(conn: sqlite3.Connection, item_ids: list[str]) -> dict[str, tuple[str, int]]:
+    """一份清单里已采纳条目的批号和整批大小。批次可能跨轮，不能只数这份清单里还看得见的。"""
+    if not item_ids or not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (_BATCH_TABLE,)).fetchone():
+        return {}
+    members: dict[str, str] = {}
+    for start in range(0, len(item_ids), 500):
+        ids = item_ids[start:start + 500]
+        marks = ",".join("?" for _ in ids)
+        members.update(conn.execute(f"SELECT item_id, batch_id FROM {_BATCH_TABLE} WHERE item_id IN ({marks})", ids))
+    batches = list(set(members.values()))
+    sizes: dict[str, int] = {}
+    for start in range(0, len(batches), 500):
+        group = batches[start:start + 500]
+        marks = ",".join("?" for _ in group)
+        sizes.update(conn.execute(f"SELECT batch_id, COUNT(*) FROM {_BATCH_TABLE} WHERE batch_id IN ({marks}) GROUP BY batch_id", group))
+    return {item_id: (batch, sizes[batch]) for item_id, batch in members.items()}
+
+
 def batch_of_item(package: str | Path, item_id: str) -> tuple[str, int] | None:
     """这一条在哪一批、这一批一共几条；不在哪一批是 None。只读。"""
     with closed_after(_collab(str(package))) as conn:

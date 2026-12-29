@@ -74,6 +74,21 @@ function typeOne(char: string) {
  * 76–82 ms 脚本（真浏览器，开发构建），按住退格页面 4 秒不空闲。
  */
 describe("章树：打一个字只动那一章（EXP-BATCH2 单 5 · M4）", () => {
+  it("只换一个字且节拍范围没动时保留章树，改动范围时更新章树", () => {
+    open();
+    const before = session().bookWork.chapters;
+    const chapter = before.find((item) => item.id === session().chapterId)!;
+    expect(chapter.beats.some((beat) => beat.range !== null)).toBe(true);
+    const text = "新" + chapter.text.slice(1);
+    expect(text).not.toBe(chapter.text);
+    act(() => { session().setDraftText(chapter.id, text); });
+    expect(session().drafts[chapter.id]).toBe(text);
+    expect(session().bookWork.chapters).toBe(before);
+    act(() => { session().setDraftText(chapter.id, ""); });
+    const cleared = session().bookWork.chapters.find((item) => item.id === chapter.id)!;
+    expect(cleared.beats.every((beat) => beat.range === null)).toBe(true);
+  });
+
   it("字数：打一个字只重数打字的那一章，别的章的正文一章都不再数（~~每画一次全书每章重数一遍~~）", () => {
     open();
     const id = session().chapterId;

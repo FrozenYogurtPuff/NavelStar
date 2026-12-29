@@ -1208,6 +1208,30 @@ describe("正文 · 段与段之间的空隙", () => {
     expect(editor.textContent).toBe(THREE);
   });
 
+  it("同一章里继续输入不遍历整章段距占位，撤销找回的旧占位仍跟随当前排版", () => {
+    const show = (text: string) => (
+      <PlainTextManuscript chapterKey="c1" chapterTitle="第一章" text={text}
+        resetSelectionToken={0} beatBands={NO_BANDS} onTextChange={() => undefined} />
+    );
+    const { rerender } = render(show(THREE));
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const spacer = gaps(editor)[0];
+    const height = spacer.style.height;
+    const scan = vi.spyOn(editor, "querySelectorAll");
+    try {
+      editor.lastChild!.textContent += "新";
+      fireEvent.input(editor, { inputType: "insertText" });
+      rerender(show(THREE + "新"));
+      expect(scan).not.toHaveBeenCalledWith("[data-paragraph-gap]");
+      expect(spacer.isConnected).toBe(true);
+      spacer.style.height = "1px";
+      fireEvent.input(editor, { inputType: "historyUndo" });
+      expect(spacer.style.height).toBe(height);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it("本来就有空行的地方不补 —— 空行自己已经占掉一整行", () => {
     const editor = renderText("第一段。\n\n第二段。");
     expect(gaps(editor)).toHaveLength(0);

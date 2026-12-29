@@ -1984,12 +1984,15 @@ export function PlainTextManuscript({
     if (autoFocus) editorRef.current?.focus({ preventScroll: true });
   }, [autoFocus, chapterKey]);
 
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    if (editor === null) return;
+  // 换章、重铺和回车生成的占位已经用了当前排版。只有设置变化或浏览器撤销找回旧节点时才要遍历整章。
+  const retuneSpacers = useCallback((editor: HTMLElement) => {
     retuneParagraphGaps(editor, look.metrics.gapHeight);
     if (indentFallback) retuneParagraphIndents(editor, look.metrics.textIndent);
-  }, [look.metrics.gapHeight, look.metrics.textIndent, indentFallback, chapterKey, text]);
+  }, [look.metrics.gapHeight, look.metrics.textIndent, indentFallback]);
+
+  useLayoutEffect(() => {
+    if (editorRef.current) retuneSpacers(editorRef.current);
+  }, [retuneSpacers]);
 
   /*
     节拍标签、色带、选区高亮都是量出来再绝对定位的：字挪了就得重量。换章、改字、窗口缩放之外，**「字」里会改排版的那五样**（段距、
@@ -3361,6 +3364,8 @@ export function PlainTextManuscript({
               finishComposition(event.currentTarget);
             }}
             onInput={(event) => {
+              const input = (event.nativeEvent as InputEvent).inputType;
+              if (input === "historyUndo" || input === "historyRedo") retuneSpacers(event.currentTarget);
               if (composingRef.current) {
                 // 组字里的那几下不交（见 `composingRef`）；可来的要是一个不是组字的 `input`，那次组字已经被浏览器丢了：放下，照常交。
                 if (composingLost(event.nativeEvent)) finishComposition(event.currentTarget);

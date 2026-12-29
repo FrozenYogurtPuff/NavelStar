@@ -3057,7 +3057,13 @@ function isObject(value: unknown): boolean {
 }
 
 function isChangeSetView(value: unknown): value is ChangeSetView {
+  const items = field(value, "items");
   return (
+    (items == null || (Array.isArray(items) && items.every((item) =>
+      isChangeItemView(item) && item.setId === field(value, "id") &&
+      (field(item, "batchId") === null || typeof field(item, "batchId") === "string") &&
+      typeof field(item, "batchSize") === "number"
+    ))) &&
     typeof field(value, "id") === "string" &&
     typeof field(value, "threadId") === "string" &&
     typeof field(value, "roundId") === "string" &&
@@ -3103,8 +3109,10 @@ export function isChangeItemView(value: unknown): value is ChangeItemView {
 export async function listChangeSets(
   threadId: string,
   includeDeleted = false,
+  includeItems = false,
 ): Promise<Fetched<ChangeSetView[]>> {
-  const answered = await request(`/change-sets?threadId=${id(threadId)}${includeDeleted ? "&includeDeleted=true" : ""}`, "GET");
+  const query = `threadId=${id(threadId)}${includeDeleted ? "&includeDeleted=true" : ""}${includeItems ? "&includeItems=true" : ""}`;
+  const answered = await request(`/change-sets?${query}`, "GET");
   return checked(
     answered,
     (value): value is ChangeSetView[] =>

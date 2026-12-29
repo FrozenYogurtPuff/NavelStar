@@ -107,6 +107,34 @@ def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
 
 
+def test_expanded_sets_read_one_snapshot_without_queries_per_card(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend import change_set
+    from backend.response_models import ChangeSetView
+
+    for index in range(24):
+        append_item(
+            seeded, thread_id="t" if index < 23 else "other", round_id=f"r-{index // 2:02d}" if index < 23 else "other",
+            kind="text.replace", target={"chapter_id": "c1", "anchor": str(index)}, payload={"text": str(index)},
+            rationale="why", base={"text": str(index)},
+        )
+    expected = [item for group in list_change_sets(seeded, "t") for item in list_items(seeded, group["id"])]
+    reads: list[str] = []
+    original = change_set._open
+
+    def traced(package: str | Path) -> sqlite3.Connection:
+        conn = original(package)
+        conn.set_trace_callback(reads.append)
+        return conn
+
+    monkeypatch.setattr(change_set, "_open", traced)
+    groups = list_change_sets(seeded, "t", include_items=True)
+    assert len([sql for sql in reads if sql.startswith("SELECT")]) <= 4
+    assert len(groups) == 12
+    for group in groups:
+        ChangeSetView.model_validate(group)
+    assert [item for group in groups for item in group["items"]] == [dict(item, batchId=None, batchSize=0) for item in expected]
+
+
 def test_thread_outcome_items_default_limit_is_twenty(seeded: Path) -> None:
     for index in range(21):
         append_item(

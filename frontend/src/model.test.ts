@@ -20,6 +20,7 @@ import {
   nodeNumber,
   normalizeChapterTitle,
   planNodesForChapter,
+  planNodesAt,
   projectCard,
   relationFacing,
   relationLabel,
@@ -1303,6 +1304,42 @@ describe("currentStoryTime · inherited", () => {
       id: "t4",
       tier: "inherited",
     });
+  });
+});
+
+describe("正文关联索引", () => {
+  it("整章、节拍、反向跨章和失效引用都按原来的节点次序，与逐条判定一致", () => {
+    const chapters = Array.from({ length: 9 }, (_, i) =>
+      chapter({ id: "x" + i, beats: [beat({ id: "a" + i }), beat({ id: "b" + i, position: 1 })] }),
+    );
+    const nodes = [
+      node({ id: "later", textRefs: [ref("r1", "x7:b7", "x3:b3"), ref("r2", "x5")] }),
+      node({ id: "whole", textRefs: [ref("r3", "x0", "x8")] }),
+      node({ id: "earlier", textRefs: [ref("r4", "x1", "x4:a4"), ref("r5", "x6:b6")] }),
+      node({ id: "missing", textRefs: [ref("r6", "x2", "gone")] }),
+    ];
+    for (const scene of [book(chapters, nodes), book([...chapters].reverse(), nodes)]) {
+      for (const ch of chapters) {
+        const points = [at(ch.id), ...ch.beats.map((b) => at(ch.id, b.id))];
+        const matching = (point: ReturnType<typeof at>) =>
+          nodes.filter((n) => n.textRefs.some((r) => spanCovers(scene, r, point)));
+        for (const point of points) expect(planNodesAt(scene, point)).toEqual(matching(point));
+        expect(planNodesForChapter(scene, ch.id)).toEqual(nodes.filter((n) => points.some((point) => matching(point).includes(n))));
+      }
+      expect(planNodesAt(scene, at("gone"))).toEqual([]);
+    }
+  });
+
+  it("末章沿用上一章的时间，解析时不会在每个节拍重新读取所有节点的关联", () => {
+    const chapters = Array.from({ length: 48 }, (_, i) => chapter({ id: "c" + i, beats: [beat({ id: "b" + i })] }));
+    let reads = 0;
+    const nodes = chapters.slice(0, -1).map((ch) => {
+      const entry = node({ id: "n" + ch.id, textRefs: [ref("r" + ch.id, ch.id, ch.id, "t3")] });
+      return { ...entry, get textRefs() { reads++; return entry.textRefs; } };
+    });
+    const scene = book(chapters, nodes);
+    expect(currentStoryTime(scene, at("c47"))).toMatchObject({ tier: "carried", id: "t3" });
+    expect(reads).toBeLessThanOrEqual(nodes.length * 2);
   });
 });
 

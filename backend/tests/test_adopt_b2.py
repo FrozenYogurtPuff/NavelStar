@@ -522,6 +522,10 @@ def test_undo_batch_reverts_add_items_in_reverse_order(seeded: Path, client: Tes
     pn_item = agent_tools.propose_plan_node_add(str(seeded), THREAD, _round(), sl_id, None, None, "新线首节点", "正文。", "挂新线")["item"]
     assert _adopt(client, str(pn_item["id"]), batchId=batch_id)["results"][0]["outcome"] == "adopted"
 
+    groups = client.get("/change-sets", params={"threadId": THREAD, "includeItems": True}).json()
+    assert [(one["id"], one["batchId"], one["batchSize"]) for group in groups for one in group["items"]] == [
+        (sl_item["id"], batch_id, 2), (pn_item["id"], batch_id, 2),
+    ]
     undone = client.post(f"/change-items/batches/{batch_id}/undo")
     assert undone.status_code == 200, undone.text
     body = undone.json()

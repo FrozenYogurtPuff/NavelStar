@@ -10748,11 +10748,17 @@ export function proposalsInCardOrder<T extends { id: string; position: number }>
  * - 挂在这条对话里待定的新故事线 / 新节点底下、排在待定的新节点后面的新节点（C1 1.2，`planChain.ts`）：链叠得起来，它在**等**链上
  *   那几条（「连同它依赖的那几条一起采纳」）；依赖的那条放弃了，它采纳不了、卡上说为什么，但**作者还要拿主意**（放弃它），不是失败。
  */
-export function failedProposals(items: readonly ChangeItemView[], work: WorkText): Set<string> {
+export function failedProposals(
+  items: readonly ChangeItemView[],
+  work: WorkText,
+  chains = planChains(items, work),
+): Set<string> {
   const bySet = new Map<string, ChangeItemView[]>();
   for (const item of items) {
     if (item.status !== "pending") continue;
-    bySet.set(item.setId, [...(bySet.get(item.setId) ?? []), item]);
+    const group = bySet.get(item.setId);
+    if (group) group.push(item);
+    else bySet.set(item.setId, [item]);
   }
   const waiting = new Set<string>();
   for (const members of bySet.values()) {
@@ -10761,7 +10767,7 @@ export function failedProposals(items: readonly ChangeItemView[], work: WorkText
       for (const step of spot.steps.slice(1)) waiting.add(step.itemId);
     }
   }
-  for (const id of planChains(items, work).keys()) waiting.add(id);
+  for (const id of chains.keys()) waiting.add(id);
   const failed = new Set<string>();
   for (const members of bySet.values()) {
     for (const item of members) {

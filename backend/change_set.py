@@ -394,7 +394,19 @@ _ITEM_SELECT = f"SELECT change_item.*, {_original_column('change_item')} FROM ch
 
 def _views(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> list[dict[str, Any]]:
     """读出来的那几行换成回包：每一条带上它是同一家的第几版（`_versions_of`）。出口一律走这里（或 `_view`），连接要还开着。"""
-    versions = _versions_of(conn, [str(row["id"]) for row in rows])
+    # 普通提议没有前后版本。一次查出哪些根还有后续（包括本次没列出的轮次），只对有亲缘的走完整谱系。
+    if len(rows) < 2:
+        versions = _versions_of(conn, [str(row["id"]) for row in rows])
+    else:
+        roots = [str(row["id"]) for row in rows if row["derived_from_item_id"] is None]
+        single = set(roots)
+        for start in range(0, len(roots), 500):
+            ids = roots[start:start + 500]
+            marks = ",".join("?" for _ in ids)
+            children = conn.execute(f"SELECT DISTINCT derived_from_item_id FROM change_item WHERE derived_from_item_id IN ({marks})", ids)
+            single.difference_update(str(child[0]) for child in children)
+        versions = _versions_of(conn, [str(row["id"]) for row in rows if row["id"] not in single])
+        versions.update({item_id: (item_id, 1, 1) for item_id in single})
     return [_row(row, versions) for row in rows]
 
 
@@ -715,7 +727,9 @@ def append_item(
         conn.close()
 
 
-def list_change_sets(package: str | Path, thread_id: str | None = None, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+def list_change_sets(
+    package: str | Path, thread_id: str | None = None, *, include_deleted: bool = False, include_items: bool = False,
+) -> list[dict[str, Any]]:
     """这条对话（不带是全书）的清单。单 35：缺省只列活着的（`collab.live_sets`：已删除的轮次、已删除的整条提的不列——协作栏、页边、历史红点
     都读这一条）；`include_deleted`（「协作对话管理」）全列。每一组都带 `deleted`（这一组所在那一轮 / 那一条已删除；缺省那一份全是 false）：
     ~~只有带 `include_deleted` 才有这一格~~——声明了的格子每一行都要有（`test_response_shapes`）。"""
@@ -729,12 +743,29 @@ def list_change_sets(package: str | Path, thread_id: str | None = None, *, inclu
         live = live_sets("change_set")
         if not include_deleted:
             clauses.append(live)
-        query = f"SELECT *, NOT ({live}) AS deleted FROM change_set" + (f" WHERE {' AND '.join(clauses)}" if clauses else "")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        query = f"SELECT *, NOT ({live}) AS deleted FROM change_set" + where
+        if include_items:
+            # 组、条目、批号读同一个快照，生成中途也不会串到下一次读取。
+            conn.execute("BEGIN")
         rows = conn.execute(query + " ORDER BY created_at, rowid", args).fetchall()
         # This exit does not pass through `_row`; it needs its own camelising.
         views = [_camel_keys(dict(row)) for row in rows]
         for view in views:
             view["deleted"] = bool(view["deleted"])
+            view["items"] = [] if include_items else None
+        if include_items and views:
+            from .adopt import batch_memberships
+
+            rows = conn.execute(
+                f"{_ITEM_SELECT} WHERE set_id IN (SELECT id FROM change_set{where}) ORDER BY set_id, position", args,
+            ).fetchall()
+            items = _views(conn, rows)
+            batches = batch_memberships(conn, [item["id"] for item in items if item["status"] == "adopted"])
+            by_set = {view["id"]: view["items"] for view in views}
+            for item in items:
+                item["batchId"], item["batchSize"] = batches.get(item["id"], (None, 0))
+                by_set[item["setId"]].append(item)
         return views
     finally:
         conn.close()

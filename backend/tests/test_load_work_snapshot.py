@@ -69,3 +69,24 @@ def test_every_registered_loader_only_reads_so_ending_the_read_transaction_with_
     assert work["chapters"] and work["concepts"], "示例书没读出东西，下面那句等于没查"
     assert len(statements) >= len(aggregate_assembler.loaders)
     assert [sql for sql in statements if not sql.lstrip().upper().startswith("SELECT")] == []
+
+
+def test_chapter_load_keeps_volume_order_without_sorting_full_text_in_sqlite(seeded: Path) -> None:
+    from backend.storage import _load_chapters, open_package
+
+    with open_package(seeded) as conn:
+        conn.execute("INSERT INTO volume(id, position, title) VALUES ('a-last', 80, '尾卷')")
+        conn.executemany(
+            "INSERT INTO chapter(id, volume_id, position, title, text) VALUES (?, ?, ?, '章', ?)",
+            [('free', None, 0, '未分卷'), ('late', 'a-last', 1, '后'), ('early', 'a-last', 0, '前文' * 3000)],
+        )
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        chapters = _load_chapters(conn)["chapters"]
+        conn.set_trace_callback(None)
+        assert [ch["id"] for ch in chapters if ch["id"] in {"c1", "free", "late", "early"}] == ["c1", "early", "late", "free"]
+        assert next(ch["wordCount"] for ch in chapters if ch["id"] == "early") == 6000
+        reads = [sql for sql in statements if "FROM chapter " in sql]
+        assert len(reads) == 1
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + reads[0])]
+        assert not any("TEMP B-TREE" in step for step in plan), plan

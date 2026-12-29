@@ -690,17 +690,6 @@ class SkillDetailResponse(ResponseModel):
     files: list[str]
 
 
-class ChangeSetView(ResponseModel):
-    id: str
-    thread_id: str
-    round_id: str
-    created_at: str
-    status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
-    # 这一组所在那一轮 / 那一条已删除（「协作对话管理」，单 35）。每一组都带；不带 `includeDeleted=true` 读的那一份本来就只有活着的，全是 false。
-    # ~~只有带 `includeDeleted=true` 读的时候才有~~：声明了的格子每一行都要有（`test_response_shapes`）。
-    deleted: bool | None = None
-
-
 class ChangeItemView(ResponseModel):
     id: str
     set_id: str
@@ -725,6 +714,25 @@ class ChangeItemView(ResponseModel):
     # 按记下的先后从 1 数。没有别的版本的是自己的 id、1。一家就是 `derivedFromItemId` 两头连着的那一片，前端不自己认亲。
     version_root_id: str
     version_number: int
+
+
+class ListedChangeItem(ChangeItemView):
+    """协作栏直接显示「撤回这一批」，不必为读批号逐条做撤回判定。"""
+
+    batch_id: str | None
+    batch_size: int
+
+
+class ChangeSetView(ResponseModel):
+    id: str
+    thread_id: str
+    round_id: str
+    created_at: str
+    status: Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
+    # 这一组所在那一轮 / 那一条已删除（「协作对话管理」，单 35）。每一组都带；不带 `includeDeleted=true` 读的那一份本来就只有活着的，全是 false。
+    # ~~只有带 `includeDeleted=true` 读的时候才有~~：声明了的格子每一行都要有（`test_response_shapes`）。
+    deleted: bool | None = None
+    items: list[ListedChangeItem] | None = None
 
 
 class RejectVersionsResponse(ResponseModel):

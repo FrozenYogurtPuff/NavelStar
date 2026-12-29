@@ -248,6 +248,7 @@ export type ChangeListPanelProps = {
    * `position`。
    */
   cardOrder?: ReadonlyMap<string, number>;
+  reportProposalList?: (snapshot: object, report: () => void) => void;
   onLocated?: (
     itemId: string,
     target: LiveTarget | null,
@@ -920,7 +921,7 @@ const bareWhy = (why: string | null | undefined, fallback: string): string => (w
 export type BatchMembership = { batchId: string; size: number };
 
 /** `undo-check` 回包里那两格（`batchId` / `batchSize`）：一批两条以上才算（单条采纳不记批，后端回 null / 0）。 */
-function membershipOf(check: UndoCheck | null): BatchMembership | null {
+function membershipOf(check: UndoCheck | ChangeItemView | null): BatchMembership | null {
   if (check === null) return null;
   const { batchId, batchSize } = check as { batchId?: unknown; batchSize?: unknown };
   return typeof batchId === "string" && batchId !== "" && typeof batchSize === "number" && batchSize > 1 ? { batchId, size: batchSize } : null;
@@ -2858,6 +2859,61 @@ function aheadOver(
   return ahead.size === 0 ? { itemsBySet: read, ahead: NONE_AHEAD } : { itemsBySet, ahead };
 }
 
+// readChangeList 给同一次读取的所有卡同一份对象。把索引和判定挂在各自的输入上，
+// 不按对话 id 缓存，旧清单、旧草稿没人用就能回收，重新读取一定重判。
+type ItemsBySet = Record<string, ChangeItemView[]>;
+const EMPTY_LIST: ItemsBySet = {};
+const indexes = new WeakMap<ItemsBySet, ReturnType<typeof indexList>>();
+function indexList(read: ItemsBySet, adoptedAhead: ReadonlySet<string> | undefined) {
+  const { itemsBySet, ahead } = aheadOver(read, adoptedAhead);
+  const listed = Object.values(itemsBySet).flat();
+  const byId = new Map(listed.map((item) => [item.id, item]));
+  const families = new Map<string, ChangeItemView[]>();
+  for (const item of listed) {
+    const root = rootOf(item);
+    const group = families.get(root);
+    if (group) group.push(item);
+    else families.set(root, [item]);
+  }
+  for (const [root, members] of families) {
+    if (members.length > 1) families.set(root, familyOf(members, members[0]));
+  }
+  const family = (item: ChangeItemView) => families.get(rootOf(item)) ?? [];
+
+  // 一次读取只登记一次，不能每张卡都走一遍整张表。
+  let rememberedFor: string | undefined;
+  const remember = (threadId: string) => {
+    if (rememberedFor === threadId) return;
+    rememberProposals(threadId, listed);
+    rememberedFor = threadId;
+  };
+
+  // 先按集、集内按协作栏里的顺序。卡片、叠加和 live 报名次必须用同一个顺序。
+  function calculate(book: WorkText, sets: ChangeSetView[] | null, cardOrder: ReadonlyMap<string, number>) {
+    const ordered = proposalsInCardOrder(sets ?? [], itemsBySet, cardOrder);
+    const work = withPendingNames(book, listed);
+    const chains = planChains(ordered, work);
+    return { sets, cardOrder, work, ordered, chains, failed: failedProposals(ordered, work, chains) };
+  }
+  const assessments = new WeakMap<WorkText, ReturnType<typeof calculate>>();
+  function assessment(book: WorkText, sets: ChangeSetView[] | null, cardOrder: ReadonlyMap<string, number>) {
+    const cached = assessments.get(book);
+    if (cached && cached.sets === sets && cached.cardOrder === cardOrder) return cached;
+    const result = calculate(book, sets, cardOrder);
+    assessments.set(book, result);
+    return result;
+  }
+  return { adoptedAhead, itemsBySet, ahead, listed, byId, family, remember, assessment };
+}
+
+function sharedIndex(read: ItemsBySet, adoptedAhead: ReadonlySet<string> | undefined) {
+  const cached = indexes.get(read);
+  if (cached && cached.adoptedAhead === adoptedAhead) return cached;
+  const index = indexList(read, adoptedAhead);
+  indexes.set(read, index);
+  return index;
+}
+
 export function ChangeListPanel({
   threadId,
   work: bookWork,
@@ -2871,6 +2927,7 @@ export function ChangeListPanel({
   onRevealItem,
   preview,
   cardOrder = NO_CARD_ORDER,
+  reportProposalList,
   onLocated,
   activity,
   onlyItemId,
@@ -2898,8 +2955,9 @@ export function ChangeListPanel({
   const elsewhereHere = useBookElsewhere();
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   /** 读回来的那一份。下面各处读的是叠上 `adoptedAhead` 的那一份（`itemsBySet`）。 */
-  const [readItemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
-  const { itemsBySet, ahead } = useMemo(() => aheadOver(readItemsBySet, adoptedAhead), [readItemsBySet, adoptedAhead]);
+  const [readItemsBySet, setItemsBySet] = useState<ItemsBySet>(EMPTY_LIST);
+  const index = useMemo(() => sharedIndex(readItemsBySet, adoptedAhead), [readItemsBySet, adoptedAhead]);
+  const { itemsBySet, ahead, listed, byId } = index;
   /** 读回来过几次（换一份清单算一次）：卡组拿它认「抽完了、读回来了，还没有新的一版」（`VersionDeck` 的 `loads`）。 */
   const loadCount = useRef(0);
   const loads = useMemo(() => {
@@ -2912,14 +2970,17 @@ export function ChangeListPanel({
    * 卡上写名字用的那一份作品：书（`bookWork`）外加「这条对话里还待处理的提议新铸的那几样叫什么」（单子 fe-pending-names）——一条提议指着
    * 同一轮刚提、还没应用的新节点 / 新章……时，卡上写它的标题（还没应用），不说「书里没有的…」。判定一概不看那一格，整个面板都用这一份。
    */
-  const work = useMemo(() => withPendingNames(bookWork, Object.values(itemsBySet).flat()), [bookWork, itemsBySet]);
+  const { work, ordered, chains, failed } = useMemo(
+    () => index.assessment(bookWork, sets, cardOrder),
+    [bookWork, index, sets, cardOrder],
+  );
   /*
     读回来一批就登记（作者 10-15 第 4 条，`proposalEdits.ts`）：主界面上画 diff 的那几格只拿得到 live 落点，要在上面改字得按条目 id 找到这一条（payload、
     AI 原稿、是不是待处理）。
   */
   useEffect(() => {
-    rememberProposals(threadId, Object.values(itemsBySet).flat());
-  }, [threadId, itemsBySet]);
+    index.remember(threadId);
+  }, [threadId, index]);
   /** 主界面上改了、还没存上的那几条：「应用」按不下去（`ItemActions.unsavedEdits`）。 */
   const unsavedEdits = useUnsavedProposalEdits();
   /** 手上这份清单是哪一次读回来的（`nextRead`）。和 `itemsBySet` 一起写。 */
@@ -3001,8 +3062,7 @@ export function ChangeListPanel({
     work,
     undoWork,
     itemsBySet,
-    // 卡的先后（`ordered`，下面才算出来；layout effect 每次渲染换成那一份）。
-    ordered: [] as readonly ChangeItemView[],
+    ordered,
     adopt: (_i: ChangeItemView, _a: ChangeApply | null, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number, _t?: AdoptSeen) => {},
   });
 
@@ -3031,7 +3091,7 @@ export function ChangeListPanel({
     // 换脉络就是换一份清单：旧的那次读回来时不许再写进 state。
     let live = true;
     setSets(null);
-    setItemsBySet({});
+    setItemsBySet(EMPTY_LIST);
     setFailure(null);
     setAdopting(null);
     setRefused({});
@@ -3125,25 +3185,6 @@ export function ChangeListPanel({
    * 一次就重跑一趟（送不送得出去由会话那边按「那一份变没变」判，所以不会乱亮，但白跑）。
    */
   /**
-   * 全部条目，**按作者该读的顺序**：先按变更集（后端按 `created_at` 给），集内按**协作栏里卡片从上往下的先后**（`cardOrder`，
-   * 拿不到退回 `position`，见 `proposalsInCardOrder`）。~~集内按 `position`~~——作者 2026-09-27：「live mode队列为什么不按照输出的顺序
-   * 显示？」
-   *
-   * **这是全仓唯一那一份「提议的次序」**，两处共用：下面那一列卡片按它从上往下画，
-   * live 那一队也按它排（作者 2026-09-20：「live mode 显示的顺序应该和 proposal 卡片
-   * 从上往下看的顺序一致」）。所以它摆在这里——报落点那一段要用它，而那一段在下面。
-   *
-   * **不是两处各排一次**：各排一次的话两边碰巧一样，哪天分了岔也看不出来，而这正是
-   * 2026-09-20 出过的事（报落点那一遍当时走的是 `Object.values(itemsBySet).flat()`，
-   * 没排序；今天集不多才没发作）。
-   *
-   * 叠加同样要它——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就跟着换了（§4.2）。
-   */
-  const ordered = useMemo(
-    () => proposalsInCardOrder(sets ?? [], itemsBySet, cardOrder),
-    [sets, itemsBySet, cardOrder],
-  );
-  /**
    * 这份清单里判成「失败」的那几条（`failedProposals`：待处理、找不到 / 认不出、又不是「同一处」里在等前一步的那一步）。卡上写「失败」、
    * 灰暗、不摆应用 / 放弃；报给 live 时当「定位不住」，不进队列；合成那一行的状态句里单算（作者 2026-09-23）。
    */
@@ -3163,18 +3204,16 @@ export function ChangeListPanel({
     onSettlingRef.current?.(settling.itemId, settling.kind);
     return () => onSettlingRef.current?.(settling.itemId, null);
   }, [settlingKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** 挂在待定的新故事线 / 新节点上的那几条新节点（C1 1.2）。卡、胶囊、live 那一队读的都是这一份。 */
-  const chains = useMemo(() => planChains(ordered, work), [ordered, work]);
   const failedIds = useMemo(() => {
-    const failed = failedProposals(ordered, work);
-    /*
-      **正在落的那一条不算**：采纳写进正文之后、状态记上之前，它对着新正文判「找不到」（它要改的那句已经被它自己换掉了）——那一刻卡
-      闪成「失败」、按钮全没，作者看见的是自己刚点的那一条坏了。
-    */
-    if (busyItem !== null) failed.delete(busyItem);
-    return failed;
-  }, [ordered, work, busyItem]);
+    // 这张卡正在写入时，旧锚点可能刚被它自己替换掉。只改本卡的显示，不动共享判定。
+    if (busyItem === null || !failed.has(busyItem)) return failed;
+    const local = new Set(failed);
+    local.delete(busyItem);
+    return local;
+  }, [failed, busyItem]);
 
+  const reportListRef = useRef(reportProposalList);
+  reportListRef.current = reportProposalList;
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
   const onSettledRef = useRef(onSettled);
@@ -3200,7 +3239,7 @@ export function ChangeListPanel({
       name: categoryNameOf(one.kind, one.base, one.payload),
       note: one.rationale,
     });
-    ordered.forEach((one, rank) => {
+    const reportAll = () => ordered.forEach((one, rank) => {
       if (one.status !== "pending") {
         /*
           有结论的那几条逐条报上去（L11）。**每次重读都照报一遍**，不记「报过没有」：
@@ -3218,7 +3257,7 @@ export function ChangeListPanel({
       */
       const located =
         chain?.of === "needs"
-          ? liveChainTargetOf(one, chain, (itemId) => ordered.find((entry) => entry.id === itemId), work)
+          ? liveChainTargetOf(one, chain, (itemId) => byId.get(itemId), work)
           : liveTargetOf(one, work);
       const unusable = failedIds.has(one.id) || chain?.of === "blocked";
       /*
@@ -3241,20 +3280,31 @@ export function ChangeListPanel({
         one.setId,
       );
     });
-    // `readAt` 和 `itemsBySet` 同一次提交里一起写，`ordered` 跟着变；列进来只为不漏。
-  }, [ordered, work, readAt]);
+    if (ordered.length === 0) return;
+    if (reportListRef.current) reportListRef.current(ordered, reportAll);
+    else reportAll();
+  }, [ordered, work, readAt, chains, byId, failedIds]);
+
+  // 单卡只看自己能切换到的版本。摘要不提供撤回，只有兜底面板需要读全表。
+  const withVersions = versions !== undefined;
+  const adoptedCards = useMemo(() => {
+    const one = onlyItemId === undefined ? undefined : byId.get(onlyItemId);
+    if (deckOnly) return listed.filter((card) => card.status === "adopted");
+    if (!one) return [];
+    const cards = withVersions ? index.family(one) : [one];
+    // 早期版本所在位置只画跳转，整组操作在最新版那张卡。
+    if (cards.at(-1)?.id !== one.id) return [];
+    return cards.filter((card) => card.status === "adopted");
+  }, [index, byId, listed, onlyItemId, withVersions, deckOnly]);
 
   useEffect(() => {
     const wanted = new Set<string>();
-    Object.values(itemsBySet)
-      .flat()
-      .forEach((one) => {
-        if (one.status !== "adopted") return;
-        const application = parseApplication(one.application);
-        if (application !== null && "tombstoneId" in application && !(application.tombstoneId in tombstones)) {
-          wanted.add(application.tombstoneId);
-        }
-      });
+    adoptedCards.forEach((one) => {
+      const application = parseApplication(one.application);
+      if (application !== null && "tombstoneId" in application && !(application.tombstoneId in tombstones)) {
+        wanted.add(application.tombstoneId);
+      }
+    });
     if (wanted.size === 0) return;
     let live = true;
     void (async () => {
@@ -3273,7 +3323,7 @@ export function ChangeListPanel({
     return () => {
       live = false;
     };
-  }, [itemsBySet]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [adoptedCards]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 采纳之前先打一个「应用变更前」的历史点。**一个变更集只打一个，不是一条一个。**
@@ -3762,10 +3812,7 @@ export function ChangeListPanel({
   undoChecksRef.current = undoChecks;
   useEffect(() => {
     if (!manage) return;
-    const adopted = Object.values(itemsBySet)
-      .flat()
-      .filter((one) => one.status === "adopted" && (onlyItemId === undefined || one.id === onlyItemId));
-    const stale = adopted.filter((one) => undoChecksRef.current[one.id]?.readAt !== readAt);
+    const stale = adoptedCards.filter((one) => undoChecksRef.current[one.id]?.readAt !== readAt);
     if (stale.length === 0) return;
     let alive = true;
     void Promise.all(stale.map(async (one) => [one.id, await fetchUndoCheck(one.id)] as const)).then((pairs) => {
@@ -3775,7 +3822,7 @@ export function ChangeListPanel({
     return () => {
       alive = false;
     };
-  }, [manage, itemsBySet, readAt, onlyItemId]);
+  }, [manage, adoptedCards, readAt]);
   /**
    * 撤不回的那一条为什么撤不回（`manage` 里才有，协作栏恒 `null`）：这一层判不过（`undoLook` 是 `modified`）——后端也说撤不回就用它那一句人话
    * （`plain`），否则这一层自己的理由（`undoWhy`），都没有就是 `UNDO_BLOCKED_WHY`；这一层判得过、后端说撤不回（锁着、那一卷没了……）——后端那一句。
@@ -3793,15 +3840,13 @@ export function ChangeListPanel({
 
   /*
     已采纳、走后端那几类的卡在哪一批（BATCHDELETE 第 3 步，「撤回这一批」）：「协作对话管理」里照上面那一份 `undoChecks`（本来就问，带着 `batchId` / `batchSize`）；
-    协作栏一次采纳问一次（`batchMembership`，按条目 id + 采纳时刻记，清单每重读一次不再问）。
+    协作栏随清单一起读，只有旧后端才逐条问（`batchMembership`）。
   */
   const [memberships, setMemberships] = useState<Record<string, BatchMembership | null>>({});
   const epoch = useBatchEpoch();
   useEffect(() => {
     if (manage || remote === undefined) return;
-    const adopted = Object.values(itemsBySet)
-      .flat()
-      .filter((one) => one.status === "adopted" && (onlyItemId === undefined || one.id === onlyItemId));
+    const adopted = adoptedCards.filter((one) => !("batchSize" in one));
     if (adopted.length === 0) return;
     let alive = true;
     void Promise.all(adopted.map(async (one) => [`${one.id}@${one.adoptedAt ?? ""}`, await batchMembership(one)] as const)).then((pairs) => {
@@ -3811,9 +3856,10 @@ export function ChangeListPanel({
     return () => {
       alive = false;
     };
-  }, [manage, remote, itemsBySet, onlyItemId, epoch]);
+  }, [manage, remote, adoptedCards, epoch]);
   const batchOf = (item: ChangeItemView): BatchMembership | null => {
     if (item.status !== "adopted" || remote === undefined) return null;
+    if ("batchSize" in item) return membershipOf(item);
     if (manage) return membershipOf(undoChecks[item.id]?.check ?? null);
     return memberships[`${item.id}@${item.adoptedAt ?? ""}`] ?? null;
   };
@@ -3889,13 +3935,11 @@ export function ChangeListPanel({
     const itemId = preview.itemId;
     if (itemId === null) return;
     if (sets === null) return;
-    const lit = Object.values(itemsBySet)
-      .flat()
-      .find((one) => one.id === itemId);
+    const lit = byId.get(itemId);
     // 已处理的卡 ↗ 亮的那一条（看当时的改动，作者 10-29）本来就收了口：不熄。它的结论再变（撤回了），live 那一层自己收（`liveMode.ts` 的 `decided`）。
     if (preview.recalled === true && lit !== undefined) return;
     if (lit === undefined || lit.status !== "pending") preview.clear();
-  }, [sets, itemsBySet, preview.itemId, preview.recalled]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sets, byId, preview.itemId, preview.recalled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 兜底登记（`deckOnly`）时每一条在「同一处」里是第几步：按变更集（一轮一个）各叠一遍，和「回复」里那一行认的是同一件事。
@@ -4123,7 +4167,7 @@ export function ChangeListPanel({
             // 框开在这一条上就关掉（胶囊那一侧发的时候，侧栏这一格可能根本没开）。
             setRefining((held) => (held !== null && held.itemId === item.id ? null : held));
             // 点的那一刻这一家已经有哪几版：卡组拿它认「抽出来的新那一版」是哪一条（`VersionDrawing.knownIds`）。
-            const known = familyOf(Object.values(itemsBySet).flat(), item).map((one) => one.id);
+            const known = index.family(item).map((one) => one.id);
             onRefine(item.id, [lead, said].filter((part) => part !== "").join("\n"), known.length === 0 ? [item.id] : known);
             /*
               裁决 Q3 把「再要一版之后」列进了要重读的时机（从前挂在 `askAgain` 上，那条路
@@ -4147,14 +4191,12 @@ export function ChangeListPanel({
    * 里此刻采纳着的那一条。
    */
   const supersededBy = (item: ChangeItemView): string | null => {
-    const holder = Object.values(itemsBySet)
-      .flat()
-      .find(
-        (entry) =>
-          entry.id !== item.id &&
-          entry.status === "adopted" &&
-          (entry.variantGroup === item.variantGroup || rootOf(entry) === rootOf(item)),
-      );
+    const holder = listed.find(
+      (entry) =>
+        entry.id !== item.id &&
+        entry.status === "adopted" &&
+        (entry.variantGroup === item.variantGroup || rootOf(entry) === rootOf(item)),
+    );
     return holder?.id ?? null;
   };
 
@@ -4254,9 +4296,8 @@ export function ChangeListPanel({
         </p>
       );
     }
-    const listed = Object.values(itemsBySet).flat();
     // 按给的次序（AI 提的次序）；清单上已经没有的那一条不摆——展开之后它那张卡自己会说「不在了」。
-    const members = summaryOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
+    const members = summaryOf.flatMap((itemId) => byId.get(itemId) ?? []);
     return (
       <GroupSummary
         items={members}
@@ -4276,8 +4317,7 @@ export function ChangeListPanel({
         </p>
       );
     }
-    const listed = Object.values(itemsBySet).flat();
-    const members = sameSpotOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
+    const members = sameSpotOf.flatMap((itemId) => byId.get(itemId) ?? []);
     return (
       <SameSpotSummary
         items={members}
@@ -4297,9 +4337,7 @@ export function ChangeListPanel({
         </p>
       );
     }
-    const one = Object.values(itemsBySet)
-      .flat()
-      .find((entry) => entry.id === onlyItemId);
+    const one = byId.get(onlyItemId);
     if (one === undefined) {
       return (
         <p className="px-1 py-2 text-[12px] leading-5 text-(color:--c-81766d)">
@@ -4307,12 +4345,11 @@ export function ChangeListPanel({
         </p>
       );
     }
-    const listed = Object.values(itemsBySet).flat();
     const place =
       sameSpot === undefined
         ? undefined
         : placeIn(
-            sameSpot.flatMap((itemId) => listed.filter((entry) => entry.id === itemId)),
+            sameSpot.flatMap((itemId) => byId.get(itemId) ?? []),
             one.id,
             work,
           );
@@ -4321,7 +4358,7 @@ export function ChangeListPanel({
       前面更早的几版在各自旧轮次里只剩一行跳转条（`VersionStub`，指向最新一版所在轮）。最新一版被删（删了那一轮）后，剩余在场的最新一版自动接管宿主。
       胶囊那一头的登记由卡组这一份报全家（每一版都可能是正文里正画着的那一版）。
     */
-    const family = versions === undefined ? [one] : familyOf(listed, one);
+    const family = versions === undefined ? [one] : index.family(one);
     const host = family[family.length - 1] ?? one;
     if (versions !== undefined && host.id !== one.id) return <VersionStub item={one} host={host} />;
     const drawing = versions !== undefined && family.some((member) => member.id in versions.drawings);

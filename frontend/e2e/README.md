@@ -176,7 +176,7 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
    解压即用版是后端同源出页面，后端关了页面也没了。
    **唯一一处例外**（CONTROL 10-20 认可，别处照旧不许）：`inline-edit-proposal.spec.ts` 的
    `holdListReadsAfterSave`。它问的是「存上了、清单还没读回新的那一份时点『应用』」，要把**存之后那一趟清单重读**
-   拖晚：只截那一趟（`GET /change-sets/{id}/items`），写的那一趟（PATCH / 恢复原稿）不碰；`route.fetch()` 当场问
+   拖晚：只截那一趟（`GET /change-sets?…&includeItems=true`），写的那一趟（PATCH / 恢复原稿）不碰；`route.fetch()` 当场问
    后端，回包一个字不改，晚一点再 `fulfill`；放行之后当场撤掉（`unrouteAll`），之后的请求一趟都不截。`world.pauseBackend()` 做不到：要在 PATCH 回来以后、那一趟重读被回答
    之前（几十毫秒）把后端停住，是在和后端赛跑，停早了 PATCH 也回不来，停晚了重读已经回来了。
    **BASECHECK 那几条**（CONTROL 11-25，单子 order-base-check 第 4 步明写「拦住那一笔保存」）：`base-check.spec.ts` 的 `holdNextPut` 只压住 A 那一页发出的

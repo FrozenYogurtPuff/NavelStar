@@ -182,8 +182,13 @@ function stubBackend() {
         return json(items.filter((one) => one.setId === setId));
       }
       if (url.includes("/change-sets?threadId=")) {
-        const threadId = decodeURIComponent(url.split("threadId=")[1]);
-        return json(sets.filter((one) => one.threadId === threadId));
+        const params = new URL(url, "http://localhost").searchParams;
+        const groups = sets.filter((one) => one.threadId === params.get("threadId"));
+        if (params.get("includeItems") !== "true") return json(groups);
+        return json(groups.map((group) => ({
+          ...group,
+          items: items.filter((item) => item.setId === group.id).map((item) => ({ ...item, batchId: null, batchSize: 0 })),
+        })));
       }
       if (url.endsWith("/change-sets")) return json(sets);
       if (url.endsWith("/change-items")) return json(items);

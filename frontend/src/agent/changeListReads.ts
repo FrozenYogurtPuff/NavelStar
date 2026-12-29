@@ -152,12 +152,18 @@ function start(threadId: string, includeDeleted: boolean): Promise<ListRead> {
 }
 
 async function fetchList(threadId: string, readAt: number, includeDeleted: boolean): Promise<ListRead> {
-  const listed = await listChangeSets(threadId, includeDeleted);
+  const listed = await listChangeSets(threadId, includeDeleted, true);
   if (!listed.ok) return { ok: false, detail: listed.failure.detail };
-  const loaded = await Promise.all(
-    listed.value.map(async (set) => [set.id, await listChangeItems(set.id, includeDeleted)] as const),
-  );
+  // 新后端一次读完各轮。旧后端忽略 includeItems 时才逐组补读。
   const items: Record<string, ChangeItemView[]> = {};
+  const missing = listed.value.filter((set) => {
+    if (set.items == null) return true;
+    items[set.id] = set.items;
+    return false;
+  });
+  const loaded = await Promise.all(
+    missing.map(async (set) => [set.id, await listChangeItems(set.id, includeDeleted)] as const),
+  );
   let detail: string | null = null;
   for (const [setId, listedItems] of loaded) {
     if (listedItems.ok) items[setId] = listedItems.value;

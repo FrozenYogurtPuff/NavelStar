@@ -782,6 +782,7 @@ function CollabFab({
  */
 const QUIET: Partial<Session> = {
   noteProposalArrived: () => {},
+  reportProposalList: () => {},
   noteProposalLocated: () => {},
   noteProposalSettled: () => {},
   noteRoundEnd: () => {},
